@@ -11,6 +11,8 @@ export interface Appointment {
   notes?: string;
   created_at?: string;
   status?: string;
+  no_show?: number;
+  no_show_history?: number; // aantal keer dat deze klant bij andere afspraken niet verscheen
 }
 
 export interface User {

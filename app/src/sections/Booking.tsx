@@ -24,6 +24,7 @@ import {
 import { format, addDays, parseISO, startOfDay } from 'date-fns';
 import { nl } from 'date-fns/locale';
 import { useHomeContent } from '@/hooks/useHomeContent';
+import { groupByCategory } from '@/lib/serviceCategories';
 import { toast } from 'sonner';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api';
@@ -35,6 +36,8 @@ interface ServiceType {
   duration: number;
   description?: string;
   is_active: number;
+  category?: string;
+  sort_order?: number;
 }
 
 interface BarberType {
@@ -63,13 +66,7 @@ function sortBarbers<T extends { name: string }>(list: T[]): T[] {
 // Speciale waarde voor "geen medewerkersvoorkeur"
 const ANY_BARBER = '__any__';
 
-// Behandelingscategorieën (in deze volgorde weergegeven)
-const serviceCategories: { key: string; title: string; keys: string[] }[] = [
-  { key: 'heren', title: 'Heren', keys: ['knippen-stylen', 'knippen-baard', 'senioren', 'tondeuse'] },
-  { key: 'baard', title: 'Baardverzorging', keys: ['baard', 'baard-nek'] },
-  { key: 'jong', title: 'Jonge Heren', keys: ['jong-tm11', 'jong-12-13'] },
-  { key: 'overige', title: 'Overige services', keys: ['wassen', 'ontharen-wax', 'wenkbrauwen'] },
-];
+// Categorieën komen uit de database (zie src/lib/serviceCategories.ts)
 
 export function Booking({ onNavigate }: BookingProps) {
   const { content: homeContent } = useHomeContent();
@@ -527,12 +524,8 @@ export function Booking({ onNavigate }: BookingProps) {
                           ref={categoriesScrollRef}
                           className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                         >
-                          {serviceCategories.map((cat) => {
-                            const catServices = cat.keys
-                              .map(k => services.find(s => s.key === k))
-                              .filter((s): s is ServiceType => s !== undefined);
-                            if (catServices.length === 0) return null;
-                            return (
+                          {groupByCategory(services).map(({ category: cat, services: catServices }) => {
+                                                        return (
                               <div
                                 key={cat.key}
                                 className="snap-start shrink-0 w-[85%] sm:w-[360px] rounded-xl border border-stone-200 bg-[#faf9f7] p-4"

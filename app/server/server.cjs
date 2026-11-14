@@ -6,9 +6,12 @@ const db = require('./database.cjs');
 const path = require('path');
 const cron = require('node-cron');
 const multer = require('multer');
-const { sendConfirmationEmail, sendReminderEmail, verifyEmailConfig } = require('./emailConfig.cjs');
+const { sendConfirmationEmail, sendReminderEmail, sendRebookEmail, sendReviewRequestEmail, verifyEmailConfig } = require('./emailConfig.cjs');
+const reviews = require('./reviews.cjs');
+const rebook = require('./rebook.cjs');
 const createAdminRoutes = require('./adminRoutes.cjs');
 const slots = require('./slots.cjs');
+const { rejectBlockedCustomer, addNoShowHistory } = require('./customers.cjs');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -75,7 +78,8 @@ function getBusyIntervals(barber_name, date, excludeId, callback) {
     [date, barber_name],
     (err, rows) => {
       if (err) return callback(err);
-      db.all('SELECT * FROM barber_absences WHERE barber_name = ? AND date = ?', [barber_name, date], (err2, absences) => {
+      // Afwezigheden die (deels) op deze dag vallen, ook als ze over meerdere dagen lopen
+      db.all('SELECT * FROM barber_absences WHERE barber_name = ? AND date <= ? AND COALESCE(end_date, date) >= ?', [barber_name, date, date], (err2, absences) => {
         if (err2) return callback(err2);
         getBarberBreaks(barber_name, date, (breaks) => {
           const busy = [];
@@ -85,8 +89,10 @@ function getBusyIntervals(barber_name, date, excludeId, callback) {
           });
           let fullDay = false;
           (absences || []).forEach(a => {
-            if (a.is_full_day) fullDay = true;
-            else if (a.start_time && a.end_time) busy.push({ start: slots.toMin(a.start_time), end: slots.toMin(a.end_time) });
+            const part = slots.absenceForDay(a, date);
+            if (!part) return;
+            if (part.start === 0 && part.end >= 24 * 60) fullDay = true;
+            else busy.push(part);
           });
           breaks.forEach(b => busy.push({ start: slots.toMin(b.start_time), end: slots.toMin(b.end_time) }));
           callback(null, { busy, fullDay });
@@ -327,7 +333,7 @@ app.post('/api/auth/login', (req, res) => {
 app.get('/api/services', (req, res) => {
   try {
     db.all(
-      'SELECT * FROM services WHERE is_active = 1 ORDER BY name ASC',
+      'SELECT * FROM services WHERE is_active = 1 ORDER BY sort_order ASC, name ASC',
       (err, rows) => {
         if (err) {
           console.error('Database error:', err);
@@ -459,7 +465,7 @@ app.get('/api/appointments/available-slots', (req, res) => {
  * POST /api/appointments
  * Create new appointment (public) - met validatie op toekomst & afwezigheid
  */
-app.post('/api/appointments', (req, res) => {
+app.post('/api/appointments', rejectBlockedCustomer(db), (req, res) => {
   try {
     const { name, email, phone, service, barber_name, date, time, notes } = req.body;
 
@@ -575,31 +581,25 @@ app.post('/api/appointments', (req, res) => {
 
         // === VALIDATIE: Check of kapper afwezig is ===
         db.all(
-          'SELECT * FROM barber_absences WHERE barber_name = ? AND date = ?',
-          [barber_name, date],
+          'SELECT * FROM barber_absences WHERE barber_name = ? AND date <= ? AND COALESCE(end_date, date) >= ?',
+          [barber_name, date, date],
           (err2, absences) => {
             if (err2) {
               console.error('Database error:', err2);
               return res.status(500).json({ success: false, error: 'Database fout' });
             }
 
-                        if (absences && absences.length > 0) {
-              for (const absence of absences) {
-                if (absence.is_full_day) {
-                  return res.status(400).json({
-                    success: false,
-                    error: 'Deze kapper is deze dag niet beschikbaar (volle dag afwezig)'
-                  });
-                }
-                if (absence.start_time && absence.end_time) {
-                  if (time >= absence.start_time && time < absence.end_time) {
-                    return res.status(400).json({
-                      success: false,
-                      error: `Deze kapper is niet beschikbaar van ${absence.start_time} tot ${absence.end_time}`
-                    });
-                  }
-                }
-              }
+            // Afwezigheid (ook over meerdere dagen): blokkeer als de afspraak ermee overlapt
+            for (const absence of absences || []) {
+              const part = slots.absenceForDay(absence, date);
+              if (!part || !(newStartMin < part.end && newEndMin > part.start)) continue;
+              const wholeDay = part.start === 0 && part.end >= 24 * 60;
+              return res.status(400).json({
+                success: false,
+                error: wholeDay
+                  ? 'Deze kapper is deze dag niet beschikbaar. Kies een andere dag of kapper.'
+                  : `Deze kapper is niet beschikbaar van ${slots.fmt(part.start)} tot ${slots.fmt(Math.min(part.end, 24 * 60 - 1))}. Kies een ander tijdstip.`
+              });
             }
 
             // Pauzes van deze kapper: blokkeer boeking die overlapt met een pauze
@@ -647,24 +647,8 @@ app.post('/api/appointments', (req, res) => {
                     });
                   }
 
-                                    // Genereer annuleringstoken en verstuur bevestigingsmail
-                  const APP_URL = process.env.APP_URL || 'https://barbershopmoma.nl';
-                  createCancellationToken(this.lastID, (cancelToken) => {
-                    const cancelLink = cancelToken ? `${APP_URL}/annuleren?token=${cancelToken}` : '';
-                    const serviceName = servicesMap[treatment] || treatment;
-                    const barberDisplay = barberDisplayMap[barber_name] || barber_name;
-                    sendConfirmationEmail({
-                      email: email || '',
-                      name,
-                      service: serviceName,
-                      barber: barberDisplay,
-                      date,
-                      time,
-                      price: '',
-                      notes: notes || '',
-                      cancelLink
-                    });
-                  });
+                  // Annuleringstoken + bevestigingsmail naar de klant
+                  sendBookingConfirmation({ id: this.lastID, name, email, treatment, barber_name, date, time, notes });
 
                   res.status(201).json({
                     success: true,
@@ -792,6 +776,26 @@ app.post('/api/appointments', (req, res) => {
   });
 
   // Maak annuleringstoken aan na het aanmaken van een afspraak
+  // Bevestigingsmail (met annuleerlink) naar de klant; gebruikt door online boeken én de admin.
+  // Doet niets als er geen e-mailadres is.
+  function sendBookingConfirmation({ id, name, email, treatment, barber_name, date, time, notes }) {
+    if (!email) return;
+    const APP_URL = process.env.APP_URL || 'https://barbershopmoma.nl';
+    createCancellationToken(id, (cancelToken) => {
+      sendConfirmationEmail({
+        email,
+        name,
+        service: servicesMap[treatment] || treatment,
+        barber: barberDisplayMap[barber_name] || barber_name,
+        date,
+        time,
+        price: '',
+        notes: notes || '',
+        cancelLink: cancelToken ? `${APP_URL}/annuleren?token=${cancelToken}` : '',
+      });
+    });
+  }
+
   function createCancellationToken(appointmentId, callback) {
   const crypto = require('crypto');
   const token = crypto.randomBytes(32).toString('hex');
@@ -832,14 +836,18 @@ app.get('/api/appointments', authenticateToken, (req, res) => {
     db.all(query, params, (err, rows) => {
       if (err) {
         console.error('Database error:', err);
-        return res.status(500).json({ 
+        return res.status(500).json({
           success: false,
-          error: 'Afspraken konden niet worden opgehaald' 
+          error: 'Afspraken konden niet worden opgehaald'
         });
       }
-      res.json({
-        success: true,
-        data: rows || []
+      // Per afspraak: hoe vaak deze klant eerder niet verscheen (waarschuwing in de agenda)
+      addNoShowHistory(db, rows, (err2, withHistory) => {
+        if (err2) console.error('No-show historie mislukt:', err2);
+        res.json({
+          success: true,
+          data: withHistory || rows || []
+        });
       });
     });
   } catch (err) {
@@ -1335,7 +1343,7 @@ app.get('/api/contact-image', (req, res) => {
  * POST /api/waitlist
  * Publieke route - inschrijven op wachtlijst
  */
-app.post('/api/waitlist', (req, res) => {
+app.post('/api/waitlist', rejectBlockedCustomer(db), (req, res) => {
   try {
     const { name, email, phone, preferred_barber, preferred_service, preferred_date, notes } = req.body;
 
@@ -1444,8 +1452,83 @@ app.delete('/api/admin/waitlist/:id', authenticateToken, (req, res) => {
 
 // ========== STATIC FILES & FALLBACK ==========
 
+// ========== HERINNERING "MAAK EEN NIEUWE AFSPRAAK" ==========
+
+// Publiek adres van deze backend (voor de afmeldlink in e-mails; de website op Pages proxyt /api niet)
+const API_PUBLIC_URL = process.env.API_PUBLIC_URL ||
+  (process.env.NODE_ENV === 'production' ? 'https://barbershop-mo-ma-api.fly.dev' : `http://localhost:${PORT}`);
+
+// Afmelden voor herinneringsmails (link onderaan de mail)
+app.get('/api/unsubscribe', (req, res) => {
+  const email = String(req.query.email || '').trim().toLowerCase();
+  const page = (title, text) => res.send(`<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>`
+    + `<body style="font-family:Helvetica,Arial,sans-serif;background:#faf9f7;margin:0;padding:40px 16px;text-align:center;color:#333">`
+    + `<div style="max-width:480px;margin:0 auto;background:#fff;border-radius:12px;padding:32px;box-shadow:0 2px 12px rgba(0,0,0,.08)">`
+    + `<h1 style="color:#6b0f1a;font-size:22px">${title}</h1><p>${text}</p>`
+    + `<p><a href="${process.env.APP_URL || 'https://barbershopmoma.nl'}" style="color:#6b0f1a">Naar de website</a></p></div></body></html>`);
+  if (!email || !rebook.verifyEmailSignature(email, req.query.sig, JWT_SECRET)) {
+    return page('Link ongeldig', 'Deze afmeldlink is ongeldig of verlopen. Neem gerust contact met ons op via 06-85171198.');
+  }
+  db.run('INSERT OR IGNORE INTO email_optouts (email) VALUES (?)', [email], (err) => {
+    if (err) return page('Er ging iets mis', 'Probeer het later opnieuw of bel ons op 06-85171198.');
+    page('Je bent afgemeld', 'Je ontvangt geen herinneringen en reviewverzoeken meer van ons. Bevestigingen van afspraken die je zelf maakt, krijg je wel gewoon.');
+  });
+});
+
+// Admin: instellingen + wie de volgende herinnering krijgt (zonder te versturen)
+app.get('/api/admin/rebook/preview', authenticateToken, (req, res) => {
+  rebook.getSettings(db, (err, settings) => {
+    if (err) return res.status(500).json({ success: false, error: 'Database fout' });
+    rebook.findDueCustomers(db, { weeks: settings.weeks, today: localDateStr() }, (err2, due) => {
+      if (err2) return res.status(500).json({ success: false, error: 'Database fout' });
+      db.get('SELECT COUNT(*) AS sent, (SELECT COUNT(*) FROM email_optouts) AS optouts FROM rebook_reminders', (err3, counts) => {
+        res.json({
+          success: true,
+          data: {
+            ...settings,
+            due: due.map(c => ({ name: c.name, email: c.email, lastVisit: c.lastVisit })),
+            sentTotal: counts ? counts.sent : 0,
+            optOuts: counts ? counts.optouts : 0,
+          },
+        });
+      });
+    });
+  });
+});
+
+// ========== REVIEW-/FEEDBACKVERZOEK NA DE AFSPRAAK ==========
+
+// Admin: instellingen + aantal verstuurde verzoeken
+app.get('/api/admin/reviews/status', authenticateToken, (req, res) => {
+  reviews.getSettings(db, (err, settings) => {
+    if (err) return res.status(500).json({ success: false, error: 'Database fout' });
+    db.get('SELECT COUNT(*) AS sent FROM appointments WHERE review_request_sent = 1', (err2, row) => {
+      res.json({ success: true, data: { ...settings, sentTotal: row ? row.sent : 0 } });
+    });
+  });
+});
+
+// Admin: testmail naar een opgegeven adres (zodat jullie de mail eerst zelf kunnen zien)
+app.post('/api/admin/reviews/test', authenticateToken, (req, res) => {
+  const email = String(req.body.email || '').trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Vul een geldig e-mailadres in' });
+  }
+  reviews.getSettings(db, async (err, settings) => {
+    if (err) return res.status(500).json({ success: false, error: 'Database fout' });
+    const result = await sendReviewRequestEmail({
+      email,
+      name: 'Voorbeeld',
+      reviewUrl: String(req.body.google_url || settings.googleUrl || '').trim(),
+      unsubscribeLink: `${API_PUBLIC_URL}/api/unsubscribe?email=${encodeURIComponent(email)}&sig=${rebook.signEmail(email, JWT_SECRET)}`,
+    });
+    if (!result.success) return res.status(500).json({ success: false, error: 'Versturen mislukt: ' + (result.error || 'onbekende fout') });
+    res.json({ success: true, message: 'Testmail verstuurd naar ' + email });
+  });
+});
+
 // Mount admin routes
-const adminRouter = createAdminRoutes(db, authenticateToken, servicesMap, invalidateServicesCache, getDurationByKey);
+const adminRouter = createAdminRoutes(db, authenticateToken, servicesMap, invalidateServicesCache, getDurationByKey, sendBookingConfirmation);
 app.use('/api/admin', adminRouter);
 
 // Serve static files from the dist folder in production
@@ -1661,6 +1744,33 @@ try {
   console.log(`   - 30min herinnering (vandaag)`);
 } catch (err) {
   console.error('❌ Kon cron job niet starten:', err.message);
+}
+
+// Dagelijks om 10:00: herinnering "maak een nieuwe afspraak" (alleen als aangezet in de admin)
+try {
+  cron.schedule('0 10 * * *', () => {
+    rebook.runRebookReminders(db, {
+      sendRebookEmail,
+      appUrl: process.env.APP_URL || 'https://barbershopmoma.nl',
+      apiUrl: API_PUBLIC_URL,
+      secret: JWT_SECRET,
+      today: localDateStr(),
+    });
+  });
+  console.log('   - Herinnering nieuwe afspraak: dagelijks 10:00 (indien aangezet)');
+
+  // Elk kwartier: review-/feedbackverzoek na afgelopen afspraken (alleen 09:00–21:00, indien aangezet)
+  cron.schedule('*/15 * * * *', () => {
+    reviews.runReviewRequests(db, {
+      sendReviewRequestEmail,
+      apiUrl: API_PUBLIC_URL,
+      secret: JWT_SECRET,
+      getDurationByKey,
+    });
+  });
+  console.log('   - Reviewverzoek na afspraak: elk kwartier (indien aangezet)');
+} catch (err) {
+  console.error('❌ Kon herinnering-nieuwe-afspraak job niet starten:', err.message);
 }
 
 // ========== START SERVER ==========

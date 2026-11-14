@@ -129,6 +129,70 @@ db.serialize(() => {
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
 
+  // Categorie en volgorde van diensten (voor tarievenpagina en online boeken)
+  db.run("ALTER TABLE services ADD COLUMN category TEXT DEFAULT 'overige'", (err) => {
+    if (err && !err.message.includes('duplicate column')) console.error('Kon category kolom niet toevoegen:', err.message);
+  });
+  db.run('ALTER TABLE services ADD COLUMN sort_order INTEGER DEFAULT 100', (err) => {
+    if (err && !err.message.includes('duplicate column')) console.error('Kon sort_order kolom niet toevoegen:', err.message);
+  });
+  // Eenmalig: bestaande diensten in hun huidige categorie en volgorde zetten (stond eerder vast in de code)
+  db.get("SELECT content FROM home_content WHERE section = 'service_categories_migrated'", (err, row) => {
+    if (err || row) return;
+    const initial = {
+      heren: ['knippen-stylen', 'knippen-baard', 'senioren', 'tondeuse'],
+      baard: ['baard', 'baard-nek'],
+      jong: ['jong-tm11', 'jong-12-13'],
+      overige: ['wassen', 'ontharen-wax', 'wenkbrauwen'],
+    };
+    for (const [category, keys] of Object.entries(initial)) {
+      keys.forEach((key, i) => db.run('UPDATE services SET category = ?, sort_order = ? WHERE key = ?', [category, i, key]));
+    }
+    db.run("INSERT OR REPLACE INTO home_content (section, content) VALUES ('service_categories_migrated', '1')",
+      () => console.log('✅ Diensten ingedeeld in categorieën'));
+  });
+
+  // Geblokkeerde klanten (mogen niet online boeken). phone/email genormaliseerd opgeslagen.
+  db.run(`CREATE TABLE IF NOT EXISTS blocked_customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    email TEXT DEFAULT '',
+    reason TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  // Afwezigheid over meerdere dagen: van (date, start_time) t/m (end_date, end_time). Leeg end_date = één dag.
+  db.run('ALTER TABLE barber_absences ADD COLUMN end_date TEXT', (err) => {
+    if (err && !err.message.includes('duplicate column')) console.error('Kon end_date kolom niet toevoegen:', err.message);
+  });
+
+  // Review-/feedbackverzoek na de afspraak: 1 = verstuurd
+  db.run('ALTER TABLE appointments ADD COLUMN review_request_sent INTEGER DEFAULT 0', (err) => {
+    if (err && !err.message.includes('duplicate column')) console.error('Kon review_request_sent kolom niet toevoegen:', err.message);
+  });
+
+  // Verstuurde herinneringen "maak een nieuwe afspraak": max. één per klant per laatste bezoek
+  db.run(`CREATE TABLE IF NOT EXISTS rebook_reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_key TEXT NOT NULL,
+    email TEXT NOT NULL,
+    last_visit_date TEXT NOT NULL,
+    sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(customer_key, last_visit_date)
+  )`);
+
+  // Klanten die zich hebben afgemeld voor herinneringsmails (e-mail genormaliseerd)
+  db.run(`CREATE TABLE IF NOT EXISTS email_optouts (
+    email TEXT PRIMARY KEY,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
+  // No-show (klant niet verschenen) per afspraak
+  db.run('ALTER TABLE appointments ADD COLUMN no_show INTEGER DEFAULT 0', (err) => {
+    if (err && !err.message.includes('duplicate column')) console.error('Kon no_show kolom niet toevoegen:', err.message);
+  });
+
   // Pauzes per kapper (terugkerend; days = weekdagen 0=zo..6=za, komma-gescheiden)
   db.run(`CREATE TABLE IF NOT EXISTS barber_breaks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,15 +207,15 @@ db.serialize(() => {
   db.get('SELECT COUNT(*) as count FROM services', (err, row) => {
     if (err) return;
     if (row.count === 0) {
-      const insert = db.prepare('INSERT OR IGNORE INTO services (key, name, duration, price, description) VALUES (?, ?, ?, ?, ?)');
-      insert.run('knippen-stylen', 'Knippen + stylen (wax)', 30, 26.00, 'Knippen en stylen met wax');
-      insert.run('knippen-baard', 'Knippen + baard stylen/scheren', 45, 35.00, 'Knippen en baard verzorging');
-      insert.run('senioren', 'Senioren 65+ knippen + stylen', 30, 22.00, 'Knippen en stylen voor senioren');
-      insert.run('tondeuse', 'Alles één lengte/kaalscheren', 20, 18.00, 'Tondeuse of kaalscheren');
-      insert.run('baard', 'Baard stylen of scheren', 20, 17.50, 'Baard verzorging');
-      insert.run('baard-nek', 'Baard + neklijnen bijwerken', 25, 20.00, 'Baard en nek trimmen');
-      insert.run('jong-tm11', 'Jongens t/m 11 jaar', 20, 18.00, 'Kinderen t/m 11 jaar');
-      insert.run('jong-12-13', 'Jongens 12-13 jaar', 25, 20.00, 'Jongeren 12-13 jaar');
+      const insert = db.prepare('INSERT OR IGNORE INTO services (key, name, duration, price, description, category, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      insert.run('knippen-stylen', 'Knippen + stylen (wax)', 30, 26.00, 'Knippen en stylen met wax', 'heren', 0);
+      insert.run('knippen-baard', 'Knippen + baard stylen/scheren', 45, 35.00, 'Knippen en baard verzorging', 'heren', 1);
+      insert.run('senioren', 'Senioren 65+ knippen + stylen', 30, 22.00, 'Knippen en stylen voor senioren', 'heren', 2);
+      insert.run('tondeuse', 'Alles één lengte/kaalscheren', 20, 18.00, 'Tondeuse of kaalscheren', 'heren', 3);
+      insert.run('baard', 'Baard stylen of scheren', 20, 17.50, 'Baard verzorging', 'baard', 0);
+      insert.run('baard-nek', 'Baard + neklijnen bijwerken', 25, 20.00, 'Baard en nek trimmen', 'baard', 1);
+      insert.run('jong-tm11', 'Jongens t/m 11 jaar', 20, 18.00, 'Kinderen t/m 11 jaar', 'jong', 0);
+      insert.run('jong-12-13', 'Jongens 12-13 jaar', 25, 20.00, 'Jongeren 12-13 jaar', 'jong', 1);
       insert.finalize();
       console.log('✅ Default services created');
     }
@@ -197,6 +261,13 @@ db.serialize(() => {
         ["opening_afspraak", "Ma, Di, Vr, Za: uitsluitend op afspraak"],
     ["opening_inloop", "Wo, Do: Inloop"],
     ["booking_weeks_ahead", "8"],
+    ["noshow_block_threshold", "2"],
+    ["rebook_enabled", "0"],
+    ["rebook_weeks", "4"],
+    ["review_enabled", "0"],
+    ["review_google_url", ""],
+    ["review_delay_hours", "2"],
+    ["review_interval_days", "90"],
     ["break_enabled", "0"],
     ["break_start", "12:30"],
     ["break_end", "13:00"],

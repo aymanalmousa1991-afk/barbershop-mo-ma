@@ -61,3 +61,17 @@ t('geen enkele overlap met bezette tijd (willekeurige dagen)', () => {
   }
 });
 console.log(`\nAlle ${n} tests geslaagd`);
+
+// ===== Afwezigheid over meerdere dagen =====
+{
+  const abs = { date: '2026-11-03', end_date: '2026-11-05', start_time: '14:00', end_time: '12:00', is_full_day: 0 };
+  const a = (day) => S.absenceForDay(abs, day);
+  assert.strictEqual(a('2026-11-02'), null);
+  assert.deepStrictEqual(a('2026-11-03'), { start: m('14:00'), end: 1440 });
+  assert.deepStrictEqual(a('2026-11-04'), { start: 0, end: 1440 });
+  assert.deepStrictEqual(a('2026-11-05'), { start: 0, end: m('12:00') });
+  assert.strictEqual(a('2026-11-06'), null);
+  assert.deepStrictEqual(S.absenceForDay({ date: '2026-11-03', end_date: '2026-11-14', is_full_day: 1 }, '2026-11-10'), { start: 0, end: 1440 });
+  assert.deepStrictEqual(S.absenceForDay({ date: '2026-11-03', end_date: null, start_time: '09:00', end_time: '11:00', is_full_day: 0 }, '2026-11-03'), { start: 540, end: 660 });
+  console.log('✓ afwezigheid over meerdere dagen (begin-, tussen- en einddag)');
+}

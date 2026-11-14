@@ -121,4 +121,21 @@ function computeSmartSlots({ openMin, closeMin, busy, duration, minBlock, earlie
   return [...result].sort((a, b) => a - b).map(fmt);
 }
 
-module.exports = { QUARTER, OPENING_HOURS, toMin, fmt, blockMinutes, openingHoursFor, freeWindows, computeSmartSlots };
+/**
+ * Welk deel van `day` (YYYY-MM-DD) valt binnen deze afwezigheid?
+ * Een afwezigheid loopt van (date, start_time) t/m (end_date, end_time); end_date leeg = één dag.
+ * @returns {{start:number,end:number}|null} minuten binnen de dag, of null als de dag er niet in valt
+ */
+function absenceForDay(absence, day) {
+  const first = absence.date;
+  const last = absence.end_date || absence.date;
+  if (day < first || day > last) return null;
+  const DAY_END = 24 * 60;
+  if (absence.is_full_day) return { start: 0, end: DAY_END };
+  const start = day === first && absence.start_time ? toMin(absence.start_time) : 0;
+  const end = day === last && absence.end_time ? toMin(absence.end_time) : DAY_END;
+  return end > start ? { start, end } : null;
+}
+
+module.exports = {
+  absenceForDay, QUARTER, OPENING_HOURS, toMin, fmt, blockMinutes, openingHoursFor, freeWindows, computeSmartSlots };

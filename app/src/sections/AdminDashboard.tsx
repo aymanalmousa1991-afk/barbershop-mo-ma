@@ -10,7 +10,7 @@ import {
   LogOut, Calendar, Calendar as CalendarIcon, Clock, Mail, Phone, FileText,
   Trash2, Loader2, AlertTriangle, CheckCircle, TrendingUp,
   Scissors, Users, User, ChevronLeft, ChevronRight,
-    Settings, ArrowRight, KeyRound, Plus, ClipboardList, RefreshCw, MessageSquare
+    Settings, ArrowRight, KeyRound, Plus, ClipboardList, RefreshCw, MessageSquare, UserX
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { localDateStr } from '@/lib/utils';
@@ -145,17 +145,25 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   const [addBarber, setAddBarber] = useState('');
   const [addTime, setAddTime] = useState('');
-  const [newAppointment, setNewAppointment] = useState({ name: '', email: '', phone: '', service: 'knippen-stylen', notes: '' });
+  const [newAppointment, setNewAppointment] = useState({ name: '', email: '', phone: '', service: 'knippen-stylen', notes: '', sendConfirmation: true });
   const [isAdding, setIsAdding] = useState(false);
 
   // Pauzes per kapper (terugkerend per weekdag)
   const [barberBreaks, setBarberBreaks] = useState<{ barber_name: string; start_time: string; end_time: string; days: string }[]>([]);
+  // Afwezigheid (eventueel over meerdere dagen): van (date, start_time) t/m (end_date, end_time)
+  const [absences, setAbsences] = useState<{ barber_name: string; date: string; end_date?: string | null; start_time: string | null; end_time: string | null; is_full_day: number; reason: string }[]>([]);
   const fetchBreaks = async () => {
     try {
       const token = localStorage.getItem('token');
-      const res = await fetch(API_URL + '/admin/breaks', { headers: { Authorization: 'Bearer ' + token } });
+      const headers = { Authorization: 'Bearer ' + token };
+      const [res, absRes] = await Promise.all([
+        fetch(API_URL + '/admin/breaks', { headers }),
+        fetch(API_URL + '/admin/absences', { headers }),
+      ]);
       const data = await res.json();
+      const absData = await absRes.json();
       if (data.success) setBarberBreaks(data.data || []);
+      if (absData.success) setAbsences(absData.data || []);
     } catch (err) {
       console.error('Error fetching breaks:', err);
     }
@@ -236,6 +244,39 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     };
   }, []);
 
+  // Afspraak markeren als (niet) verschenen; bij de drempel blokkeert de server de klant automatisch
+  const [isMarkingNoShow, setIsMarkingNoShow] = useState(false);
+  const handleNoShow = async (apt: Appointment, noShow: boolean) => {
+    setIsMarkingNoShow(true);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/admin/appointments/${apt.id}/no-show`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ no_show: noShow }),
+      });
+      if (!response.ok) throw new Error(await readApiError(response, 'Opslaan mislukt'));
+      const { data } = await response.json();
+      if (!noShow) {
+        toast.success('Markering "niet verschenen" ongedaan gemaakt');
+      } else if (data.newlyBlocked) {
+        toast.warning(`${apt.name} is ${data.noShowCount}x niet verschenen en is nu geblokkeerd voor online boeken`, {
+          description: 'Deblokkeren kan via Instellingen → Geblokkeerd.',
+        });
+      } else if (data.blocked) {
+        toast.success(`Gemarkeerd als niet verschenen (${data.noShowCount}x). Klant was al geblokkeerd.`);
+      } else {
+        toast.success(`Gemarkeerd als niet verschenen (${data.noShowCount}x van ${data.threshold})`);
+      }
+      setDetailApt({ ...apt, no_show: noShow ? 1 : 0 });
+      await fetchData(true);
+    } catch (err) {
+      toast.error(toErrorMessage(err, 'Opslaan mislukt'));
+    } finally {
+      setIsMarkingNoShow(false);
+    }
+  };
+
   const handleDelete = async () => {
     if (!appointmentToDelete) return;
     setIsDeleting(true);
@@ -301,6 +342,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     const end = start + blockMinutes(serviceMap[newAppointment.service]?.duration || 30);
     const pause = breaksForDate.find(b => b.barber_name === addBarber && start < toMinutes(b.end_time) && end > toMinutes(b.start_time));
     if (pause && !confirm(`Deze afspraak valt in de pauze van ${getBarberDisplayName(addBarber)} (${pause.start_time}–${pause.end_time}). Toch inplannen?`)) return;
+    const absent = absenceParts.find(a => a.barber_name === addBarber && start < a.endMin && end > a.startMin);
+    if (absent && !confirm(`${getBarberDisplayName(addBarber)} is op dit moment afwezig${absent.reason ? ' (' + absent.reason + ')' : ''}. Toch inplannen?`)) return;
     setIsAdding(true);
     try {
       const token = localStorage.getItem('token');
@@ -316,6 +359,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           date: selectedDate,
           time: addTime,
           notes: newAppointment.notes,
+          send_confirmation: newAppointment.sendConfirmation,
         })
       });
       if (!response.ok) throw new Error(await readApiError(response, 'Fout bij toevoegen'));
@@ -323,8 +367,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
       setAddDialogOpen(false);
       setAddBarber('');
       setAddTime('');
-      setNewAppointment({ name: '', email: '', phone: '', service: 'knippen-stylen', notes: '' });
-      toast.success('Afspraak toegevoegd aan de agenda');
+      setNewAppointment({ name: '', email: '', phone: '', service: 'knippen-stylen', notes: '', sendConfirmation: true });
+      const added = await response.json().catch(() => ({}));
+      toast.success(added.data?.confirmationSent ? 'Afspraak toegevoegd · bevestiging gemaild naar de klant' : 'Afspraak toegevoegd aan de agenda');
     } catch (err) {
       console.error('Error adding:', err);
       toast.error(toErrorMessage(err, 'Afspraak kon niet worden toegevoegd'));
@@ -345,7 +390,19 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     const [eh, em] = b.end_time.split(':').map(Number);
     return slotMin >= sh * 60 + sm && slotMin < eh * 60 + em;
   });
-  const appointmentsByBarber = (barberName: string) => 
+  // Afwezigheid op de geselecteerde dag (zelfde regels als server/slots.cjs absenceForDay)
+  const absenceParts = absences.flatMap(a => {
+    const last = a.end_date || a.date;
+    if (selectedDate < a.date || selectedDate > last) return [];
+    const toM = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+    const start = a.is_full_day || selectedDate !== a.date || !a.start_time ? 0 : toM(a.start_time);
+    const end = a.is_full_day || selectedDate !== last || !a.end_time ? 24 * 60 : toM(a.end_time);
+    return end > start ? [{ ...a, startMin: start, endMin: end }] : [];
+  });
+  // Afwezigheid van deze kapper waar het kwartier (deels) in valt (of undefined)
+  const absenceAt = (barberName: string, slotMin: number) =>
+    absenceParts.find(a => a.barber_name === barberName && slotMin < a.endMin && slotMin + QUARTER > a.startMin);
+  const appointmentsByBarber = (barberName: string) =>
     appointmentsForDate.filter(a => a.barber_name?.toLowerCase() === barberName);
 
   const handlePrevDay = () => {
@@ -567,7 +624,9 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                                 // Indeling op basis van de echte hoogte: kort = 1 regel, middel = 2 regels, groot = alles
                                 const layout = blockPx < 30 ? 'compact' : blockPx < 52 ? 'medium' : 'full';
                                 const serviceName = serviceMap[apt.service]?.name || apt.service;
-                                const noteIcon = apt.notes ? <MessageSquare className="h-3 w-3 flex-shrink-0 text-amber-600" /> : null;
+                                // Waarschuwing als deze klant eerder niet verscheen
+                                const pastNoShows = apt.no_show_history || 0;
+                                const noteIcon = <>{apt.no_show ? <UserX className="h-3 w-3 flex-shrink-0 text-red-600" /> : null}{!apt.no_show && pastNoShows > 0 ? <AlertTriangle className="h-3 w-3 flex-shrink-0 text-red-600" /> : null}{apt.notes ? <MessageSquare className="h-3 w-3 flex-shrink-0 text-amber-600" /> : null}</>;
                                 return (
                                   <td key={key} rowSpan={spanRows} className="align-top p-0 border-t border-stone-100 bg-white">
                                     {/* Vaste hoogte: inhoud mag de kwartierrijen niet oprekken */}
@@ -577,8 +636,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                                       tabIndex={0}
                                       onClick={() => setDetailApt(apt)}
                                       onKeyDown={(e) => { if (e.key === 'Enter') setDetailApt(apt); }}
-                                      title={`${apt.time}–${fmt(endMin)} (${dur} min) · ${apt.name} · ${serviceName}${apt.notes ? ' · Opmerking: ' + apt.notes : ''}`}
-                                      className={'group absolute left-0.5 right-0.5 overflow-hidden rounded-sm border-l-4 px-1 flex flex-col cursor-pointer hover:brightness-95 ' + (layout === 'compact' ? 'justify-center' : 'py-0.5') + ' ' + color.light + ' ' + color.border}
+                                      title={`${apt.time}–${fmt(endMin)} (${dur} min) · ${apt.name} · ${serviceName}${pastNoShows ? ` · LET OP: eerder ${pastNoShows}x niet verschenen` : ''}${apt.notes ? ' · Opmerking: ' + apt.notes : ''}`}
+                                      className={'group absolute left-0.5 right-0.5 overflow-hidden rounded-sm border-l-4 px-1 flex flex-col cursor-pointer hover:brightness-95 ' + (layout === 'compact' ? 'justify-center' : 'py-0.5') + ' ' + color.light + ' ' + color.border + (apt.no_show ? ' opacity-60 line-through' : '')}
                                       style={{ top: offsetPx + 1, height: blockPx }}
                                     >
                                       {layout === 'compact' && (
@@ -593,6 +652,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                                         <p className="text-[10px] font-semibold text-stone-600 leading-tight truncate">
                                           {apt.time}&nbsp;&ndash;&nbsp;{fmt(endMin)}
                                           <span className="font-normal text-stone-500"> &middot; {dur} min</span>
+                                          {!apt.no_show && pastNoShows > 0 && <span className="font-bold text-red-600"> &middot; {pastNoShows}x no-show</span>}
                                         </p>
                                         <p className={'text-[11px] leading-tight truncate flex items-center gap-1 ' + color.text}>
                                           {noteIcon}
@@ -604,6 +664,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                                         <p className="text-[10px] font-semibold text-stone-600 leading-tight truncate">
                                           {apt.time}&nbsp;&ndash;&nbsp;{fmt(endMin)}
                                           <span className="font-normal text-stone-500"> &middot; {dur} min</span>
+                                          {!apt.no_show && pastNoShows > 0 && <span className="font-bold text-red-600"> &middot; {pastNoShows}x no-show</span>}
                                         </p>
                                         <p className={'text-[11px] font-bold leading-tight truncate flex items-center gap-1 ' + color.text}>
                                           {noteIcon}
@@ -623,6 +684,20 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                               }
                               // Vervolcellen hoeven niks te tonen (de rowSpan dekt ze al)
                               if (continuation) return null;
+                              // Afwezig: gestreept vlak met label in het eerste kwartier van de dag
+                              const absent = absenceAt(key, slotMin);
+                              if (absent) {
+                                const firstRow = Math.max(Math.floor(absent.startMin / QUARTER) * QUARTER, toMin(timeSlots[0])) === slotMin;
+                                return (
+                                  <td key={key} className={'px-1 ' + (isHour ? 'border-t border-stone-300' : 'border-t border-stone-200')}
+                                      style={{ backgroundImage: 'repeating-linear-gradient(135deg, #e7e5e4 0 6px, #f5f5f4 6px 12px)' }}
+                                      title={'Afwezig' + (absent.reason ? ': ' + absent.reason : '')}>
+                                    <button onClick={()=>{setAddBarber(key);setAddTime(time);setAddDialogOpen(true);}} className="w-full text-left overflow-hidden" style={{ height: ROW_HEIGHT - 2 }}>
+                                      {firstRow && <span className="text-[10px] font-semibold text-stone-600 leading-none">Afwezig{absent.reason ? ' · ' + absent.reason : ''}</span>}
+                                    </button>
+                                  </td>
+                                );
+                              }
                               const pause = breakAt(key, slotMin);
                               if (pause) {
                                 // Label in het kwartier waarin de pauze begint
@@ -822,6 +897,24 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     <p className="text-amber-900 whitespace-pre-wrap">{detailApt.notes}</p>
                   </div>
                 )}
+                {!detailApt.no_show && (detailApt.no_show_history || 0) > 0 && (
+                  <div className="rounded-md bg-red-50 border border-red-300 p-3">
+                    <p className="flex items-center gap-2 font-semibold text-red-700">
+                      <AlertTriangle className="h-4 w-4" />
+                      Let op: deze klant is eerder {detailApt.no_show_history}x niet verschenen
+                    </p>
+                  </div>
+                )}
+                {detailApt.no_show ? (
+                  <div className="rounded-md bg-red-50 border border-red-200 p-3 flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-2 font-semibold text-red-700"><UserX className="h-4 w-4" />Klant is niet verschenen</p>
+                    <Button size="sm" variant="ghost" disabled={isMarkingNoShow} onClick={() => handleNoShow(detailApt, false)}>Ongedaan maken</Button>
+                  </div>
+                ) : (
+                  <Button variant="outline" size="sm" disabled={isMarkingNoShow} onClick={() => handleNoShow(detailApt, true)} className="w-full border-red-300 text-red-700 hover:bg-red-50">
+                    {isMarkingNoShow ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <UserX className="h-4 w-4 mr-1" />}Niet verschenen (no-show)
+                  </Button>
+                )}
               </div>
               <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => { const a = detailApt; setDetailApt(null); setAppointmentToMove(a); setMoveDate(a.date); setMoveTime(a.time); setMoveDialogOpen(true); }} className="border-blue-500 text-blue-600">
@@ -857,7 +950,7 @@ function AddAppointmentDialog({
   barber: string; setBarber: (v: string) => void;
   date: string; setDate: (v: string) => void;
   time: string; setTime: (v: string) => void;
-  formData: { name: string; email: string; phone: string; service: string; notes: string };
+  formData: { name: string; email: string; phone: string; service: string; notes: string; sendConfirmation: boolean };
   setFormData: (v: any) => void;
   onSave: () => void; isAdding: boolean;
   services: ServiceOption[];
@@ -913,6 +1006,12 @@ function AddAppointmentDialog({
         <Input value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} placeholder="06 12345678" />
             </div>
           </div>
+          {formData.email.trim() && (
+            <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
+              <input type="checkbox" checked={formData.sendConfirmation} onChange={(e) => setFormData({...formData, sendConfirmation: e.target.checked})} />
+              Bevestiging (met annuleerlink) mailen naar de klant
+            </label>
+          )}
           <div>
             <Label>Notities</Label>
             <Textarea value={formData.notes} onChange={(e) => setFormData({...formData, notes: e.target.value})} placeholder="Eventuele notities..." rows={2} />
@@ -958,6 +1057,8 @@ function AppointmentListItem({ appointment, onDelete, onMove, serviceMap, barber
           {appointment.phone && <span className="flex items-center gap-1"><Phone className="h-4 w-4" />{appointment.phone}</span>}
         </div>
         {appointment.notes && <p className="text-sm text-stone-500 flex items-start gap-1"><FileText className="h-4 w-4 mt-0.5 flex-shrink-0" />{appointment.notes}</p>}
+        {appointment.no_show ? <p className="text-sm font-semibold text-red-600 flex items-center gap-1"><UserX className="h-4 w-4" />Niet verschenen</p> : null}
+        {!appointment.no_show && (appointment.no_show_history || 0) > 0 ? <p className="text-sm font-semibold text-red-600 flex items-center gap-1"><AlertTriangle className="h-4 w-4" />Let op: eerder {appointment.no_show_history}x niet verschenen</p> : null}
       </div>
       <div className="mt-4 lg:mt-0 lg:ml-4 flex-shrink-0 flex gap-2">
         <Button variant="outline" size="sm" onClick={onMove} className="gap-2 border-blue-500 text-blue-600">

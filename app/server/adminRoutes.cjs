@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const path = require('path');
 const { blockMinutes } = require('./slots.cjs');
+const { normalizePhone, normalizeEmail, sameCustomer, findBlocked, countNoShows } = require('./customers.cjs');
 const router = express.Router();
 
 // Map voor galerijfoto's; moet gelijk zijn aan UPLOADS_DIR/photos in server.cjs (geserveerd op /uploads/photos)
@@ -38,7 +39,7 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 } // 10MB max
 });
 
-module.exports = function(db, authenticateToken, servicesMap, invalidateServicesCache, getDurationByKey = () => 30) {
+module.exports = function(db, authenticateToken, servicesMap, invalidateServicesCache, getDurationByKey = () => 30, sendBookingConfirmation = () => {}) {
 
   // ========== WACHTWOORD RESET ==========
 
@@ -150,35 +151,57 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
 
   // ========== SERVICES BEHEER ==========
 
+  // Categorieën van diensten (gelijk aan src/lib/serviceCategories.ts)
+  const SERVICE_CATEGORIES = ['heren', 'baard', 'jong', 'overige'];
+  const validCategory = (c) => (SERVICE_CATEGORIES.includes(c) ? c : 'overige');
+  // Technische sleutel uit de naam: "Knippen + Baard" → "knippen-baard"
+  const slugify = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+
   router.get('/services', authenticateToken, (req, res) => {
-    db.all('SELECT * FROM services ORDER BY name ASC', (err, rows) => {
+    db.all('SELECT * FROM services ORDER BY sort_order ASC, name ASC', (err, rows) => {
       if (err) return res.status(500).json({ success: false, error: 'Diensten ophalen mislukt' });
       res.json({ success: true, data: rows || [] });
     });
   });
 
   router.post('/services', authenticateToken, (req, res) => {
-    const { key, name, duration, price, description } = req.body;
-    if (!key || !name) return res.status(400).json({ success: false, error: 'Key en naam zijn verplicht' });
+    const { name, duration, price, description } = req.body;
+    if (!name || !String(name).trim()) return res.status(400).json({ success: false, error: 'Naam is verplicht' });
+    const category = validCategory(req.body.category);
+    const baseKey = slugify(req.body.key) || slugify(name) || 'dienst';
 
-    db.run('INSERT INTO services (key, name, duration, price, description) VALUES (?, ?, ?, ?, ?)',
-      [key, name, duration || 30, price || 0, description || ''],
-      function(err) {
-        if (err) {
-          if (err.message.includes('UNIQUE')) return res.status(409).json({ success: false, error: 'Deze key bestaat al' });
-          return res.status(500).json({ success: false, error: 'Dienst aanmaken mislukt' });
-        }
-                servicesMap[key] = name;
-        if (invalidateServicesCache) invalidateServicesCache();
-        res.status(201).json({ success: true, data: { id: this.lastID } });
-      }
-    );
+    // Unieke key: bij een dubbele naam "-2", "-3" ... toevoegen
+    db.all('SELECT key FROM services WHERE key = ? OR key LIKE ?', [baseKey, baseKey + '-%'], (err0, rows) => {
+      if (err0) return res.status(500).json({ success: false, error: 'Database fout' });
+      const taken = new Set((rows || []).map(r => r.key));
+      let key = baseKey;
+      for (let i = 2; taken.has(key); i++) key = `${baseKey}-${i}`;
+
+      // Nieuwe dienst achteraan in zijn categorie
+      db.get('SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM services WHERE category = ?', [category], (err1, row) => {
+        const sortOrder = (!err1 && row) ? row.next : 100;
+        db.run('INSERT INTO services (key, name, duration, price, description, category, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [key, String(name).trim(), duration || 30, price || 0, description || '', category, sortOrder],
+          function(err) {
+            if (err) {
+              if (err.message.includes('UNIQUE')) return res.status(409).json({ success: false, error: 'Deze dienst bestaat al' });
+              return res.status(500).json({ success: false, error: 'Dienst aanmaken mislukt' });
+            }
+            servicesMap[key] = name;
+            if (invalidateServicesCache) invalidateServicesCache();
+            res.status(201).json({ success: true, data: { id: this.lastID, key } });
+          }
+        );
+      });
+    });
   });
 
   router.put('/services/:key', authenticateToken, (req, res) => {
     const { name, duration, price, description, is_active } = req.body;
-    db.run('UPDATE services SET name=?, duration=?, price=?, description=?, is_active=? WHERE key=?',
-      [name, duration, price, description || '', is_active !== undefined ? (is_active ? 1 : 0) : 1, req.params.key],
+    db.run('UPDATE services SET name=?, duration=?, price=?, description=?, is_active=?, category=COALESCE(?, category) WHERE key=?',
+      [name, duration, price, description || '', is_active !== undefined ? (is_active ? 1 : 0) : 1,
+        req.body.category !== undefined ? validCategory(req.body.category) : null, req.params.key],
       function(err) {
         if (err) return res.status(500).json({ success: false, error: 'Dienst bijwerken mislukt' });
         if (this.changes === 0) return res.status(404).json({ success: false, error: 'Dienst niet gevonden' });
@@ -206,7 +229,8 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
     let query = 'SELECT * FROM barber_absences WHERE 1=1';
     const params = [];
     if (barber_name) { query += ' AND barber_name = ?'; params.push(barber_name); }
-    if (date) { query += ' AND date = ?'; params.push(date); }
+    // Alle afwezigheden die (deels) op deze datum vallen
+    if (date) { query += ' AND date <= ? AND COALESCE(end_date, date) >= ?'; params.push(date, date); }
     query += ' ORDER BY date ASC, start_time ASC';
 
     db.all(query, params, (err, rows) => {
@@ -217,10 +241,23 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
 
   router.post('/absences', authenticateToken, (req, res) => {
     const { barber_name, date, start_time, end_time, reason, is_full_day } = req.body;
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+    const endDate = req.body.end_date || date;
     if (!barber_name || !date) return res.status(400).json({ success: false, error: 'Kapper en datum zijn verplicht' });
+    if (!DATE_RE.test(date) || !DATE_RE.test(endDate)) return res.status(400).json({ success: false, error: 'Ongeldige datum' });
+    if (endDate < date) return res.status(400).json({ success: false, error: 'De einddatum moet op of na de begindatum liggen' });
+    if (!is_full_day) {
+      if (!TIME.test(start_time || '') || !TIME.test(end_time || '')) {
+        return res.status(400).json({ success: false, error: 'Vul een geldige begin- en eindtijd in' });
+      }
+      if (endDate === date && end_time <= start_time) {
+        return res.status(400).json({ success: false, error: 'De eindtijd moet na de begintijd liggen' });
+      }
+    }
 
-    db.run('INSERT OR REPLACE INTO barber_absences (barber_name, date, start_time, end_time, reason, is_full_day) VALUES (?, ?, ?, ?, ?, ?)',
-      [barber_name, date, start_time || null, end_time || null, reason || '', is_full_day ? 1 : 0],
+    db.run('INSERT OR REPLACE INTO barber_absences (barber_name, date, end_date, start_time, end_time, reason, is_full_day) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [barber_name, date, endDate, is_full_day ? null : start_time, is_full_day ? null : end_time, reason || '', is_full_day ? 1 : 0],
       function(err) {
         if (err) return res.status(500).json({ success: false, error: 'Toevoegen mislukt' });
         res.status(201).json({ success: true, data: { id: this.lastID } });
@@ -290,6 +327,90 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
     });
   });
 
+  // ========== NO-SHOWS EN GEBLOKKEERDE KLANTEN ==========
+
+  // Afspraak markeren als (niet) verschenen. Bij het bereiken van de drempel wordt de klant automatisch geblokkeerd.
+  router.put('/appointments/:id/no-show', authenticateToken, (req, res) => {
+    const noShow = req.body.no_show ? 1 : 0;
+    db.get('SELECT * FROM appointments WHERE id = ?', [req.params.id], (err, apt) => {
+      if (err) return res.status(500).json({ success: false, error: 'Database fout' });
+      if (!apt) return res.status(404).json({ success: false, error: 'Afspraak niet gevonden' });
+      db.run('UPDATE appointments SET no_show = ? WHERE id = ?', [noShow, apt.id], (err2) => {
+        if (err2) return res.status(500).json({ success: false, error: 'Opslaan mislukt' });
+        countNoShows(db, apt.phone, apt.email, apt.name, (err3, count) => {
+          if (err3) return res.status(500).json({ success: false, error: 'Database fout' });
+          if (!noShow) return res.json({ success: true, data: { noShowCount: count, blocked: false, newlyBlocked: false } });
+
+          db.get("SELECT content FROM home_content WHERE section = 'noshow_block_threshold'", (err4, row) => {
+            const threshold = Math.max(1, parseInt((row && row.content) || '2', 10) || 2);
+            const phone = normalizePhone(apt.phone);
+            const email = normalizeEmail(apt.email);
+            findBlocked(db, phone, email, apt.name, (err5, existing) => {
+              if (err5) return res.status(500).json({ success: false, error: 'Database fout' });
+              if (existing || count < threshold || (!phone && !email)) {
+                return res.json({ success: true, data: { noShowCount: count, threshold, blocked: !!existing, newlyBlocked: false } });
+              }
+              db.run(
+                'INSERT INTO blocked_customers (name, phone, email, reason) VALUES (?, ?, ?, ?)',
+                [apt.name || '', phone, email, `Automatisch: ${count}x niet verschenen`],
+                (err6) => {
+                  if (err6) return res.status(500).json({ success: false, error: 'Blokkeren mislukt' });
+                  res.json({ success: true, data: { noShowCount: count, threshold, blocked: true, newlyBlocked: true } });
+                }
+              );
+            });
+          });
+        });
+      });
+    });
+  });
+
+  // Lijst geblokkeerde klanten, met hun aantal no-shows
+  router.get('/blocked', authenticateToken, (req, res) => {
+    db.all('SELECT * FROM blocked_customers ORDER BY created_at DESC', (err, blocked) => {
+      if (err) return res.status(500).json({ success: false, error: 'Ophalen mislukt' });
+      db.all('SELECT name, phone, email FROM appointments WHERE no_show = 1', (err2, noShows) => {
+        if (err2) return res.status(500).json({ success: false, error: 'Ophalen mislukt' });
+        const data = (blocked || []).map(b => ({
+          ...b,
+          no_show_count: (noShows || []).filter(r => sameCustomer(r, b.phone, b.email, b.name)).length,
+        }));
+        res.json({ success: true, data });
+      });
+    });
+  });
+
+  // Handmatig blokkeren
+  router.post('/blocked', authenticateToken, (req, res) => {
+    const phone = normalizePhone(req.body.phone);
+    const email = normalizeEmail(req.body.email);
+    const name = String(req.body.name || '').trim();
+    if (!phone && !email) {
+      return res.status(400).json({ success: false, error: 'Vul een telefoonnummer of e-mailadres in' });
+    }
+    findBlocked(db, phone, email, name, (err, existing) => {
+      if (err) return res.status(500).json({ success: false, error: 'Database fout' });
+      if (existing) return res.status(409).json({ success: false, error: 'Deze klant is al geblokkeerd' });
+      db.run(
+        'INSERT INTO blocked_customers (name, phone, email, reason) VALUES (?, ?, ?, ?)',
+        [name, phone, email, String(req.body.reason || 'Handmatig geblokkeerd').trim()],
+        function (err2) {
+          if (err2) return res.status(500).json({ success: false, error: 'Blokkeren mislukt' });
+          res.status(201).json({ success: true, data: { id: this.lastID } });
+        }
+      );
+    });
+  });
+
+  // Deblokkeren
+  router.delete('/blocked/:id', authenticateToken, (req, res) => {
+    db.run('DELETE FROM blocked_customers WHERE id = ?', [req.params.id], function (err) {
+      if (err) return res.status(500).json({ success: false, error: 'Deblokkeren mislukt' });
+      if (this.changes === 0) return res.status(404).json({ success: false, error: 'Niet gevonden' });
+      res.json({ success: true });
+    });
+  });
+
   // ========== AFSPRAAK VERPLAATSEN ==========
 
   router.post('/appointments/:id/move', authenticateToken, (req, res) => {
@@ -346,7 +467,12 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
             [bid, barber_name, name, email||'', phone||'', service, date, time, notes||'', 'active', 'admin'],
             function(err3) {
               if (err3) return res.status(500).json({ success: false, error: 'Aanmaken mislukt' });
-              res.status(201).json({ success: true, data: { id: this.lastID } });
+              // Bevestigingsmail naar de klant (als er een e-mailadres is), tenzij de admin dat uitvinkt
+              const confirmationSent = Boolean(email) && req.body.send_confirmation !== false;
+              if (confirmationSent) {
+                sendBookingConfirmation({ id: this.lastID, name, email, treatment: service, barber_name, date, time, notes });
+              }
+              res.status(201).json({ success: true, data: { id: this.lastID, confirmationSent } });
             });
         });
       });
@@ -492,7 +618,7 @@ module.exports = function(db, authenticateToken, servicesMap, invalidateServices
 
     router.get('/report', authenticateToken, (req, res) => {
     const { from, to } = req.query;
-    let query = 'SELECT *, treatment as service FROM appointments WHERE status = "active"';
+    let query = 'SELECT *, treatment as service FROM appointments WHERE status = "active" AND (no_show IS NULL OR no_show = 0)';
     const params = [];
 
     if (from) { query += ' AND date >= ?'; params.push(from); }

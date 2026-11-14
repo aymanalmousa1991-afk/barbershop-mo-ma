@@ -204,6 +204,111 @@ async function sendReminderEmail({ email, name, service, barber, date, time, can
   }
 }
 
+// HTML-tekens escapen (namen worden door klanten zelf ingevuld)
+function esc(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function rebookHTML({ name, weeks, bookingLink, unsubscribeLink }) {
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>'
+    + 'body{font-family:Helvetica,Arial,sans-serif;background:#f4f4f4;margin:0;padding:0}'
+    + '.c{max-width:600px;margin:0 auto;background:#fff}'
+    + '.h{background:linear-gradient(135deg,#6b0f1a,#8b1523);padding:30px;text-align:center}'
+    + '.h h1{color:#d4af37;margin:0;font-size:28px}'
+    + '.h p{color:#fff;margin:5px 0 0;font-size:14px}'
+    + '.b{padding:40px 30px;color:#333;font-size:16px;line-height:1.6}'
+    + '.b h2{color:#1a1a1a;font-size:22px;text-align:center;margin:0 0 20px}'
+    + '.btn{display:block;background:#6b0f1a;color:#fff !important;text-decoration:none;padding:16px;border-radius:8px;text-align:center;font-weight:600;margin:30px 0;font-size:16px}'
+    + '.ib{background:#faf9f7;border-radius:8px;padding:15px;margin-top:20px;font-size:14px;color:#555}'
+    + '.f{background:#f8f8f8;padding:25px 30px;text-align:center;font-size:12px;color:#999}'
+    + '.f a{color:#999}'
+    + '</style></head><body><div class="c">'
+    + '<div class="h"><h1>Mo&amp;Ma</h1><p>Barbershop Volendam</p></div>'
+    + '<div class="b">'
+    + '<p style="text-align:center;font-size:48px;margin:0 0 10px;">&#9986;&#65039;</p>'
+    + '<h2>Tijd voor een nieuwe knipbeurt?</h2>'
+    + '<p>Hallo ' + esc(name) + ',</p>'
+    + '<p>Je bent alweer ' + weeks + ' weken geleden bij ons geweest. Wil je er weer strak bij lopen? '
+    + 'Plan eenvoudig online je volgende afspraak, wij staan klaar voor je!</p>'
+    + '<a href="' + bookingLink + '" class="btn">Maak een afspraak</a>'
+    + '<div class="ib"><p style="margin:0">&#128205; ' + SHOP_ADDRESS + '<br>&#128222; ' + SHOP_PHONE + '</p></div>'
+    + '</div>'
+    + '<div class="f"><p><strong>Mo&amp;Ma Barbershop</strong></p><p>' + SHOP_ADDRESS + ' &middot; ' + SHOP_PHONE + '</p>'
+    + '<p>Je ontvangt deze e-mail omdat je eerder bij ons een afspraak hebt gemaakt.<br>'
+    + '<a href="' + unsubscribeLink + '">Geen herinneringen meer ontvangen? Afmelden</a></p></div>'
+    + '</div></body></html>';
+}
+
+// Herinnering "maak een nieuwe afspraak" na X weken zonder afspraak
+async function sendRebookEmail({ email, name, weeks, bookingLink, unsubscribeLink }) {
+  if (!email) return { success: false };
+  try {
+    const t = createTransporter();
+    const info = await t.sendMail({
+      to: email,
+      subject: 'Tijd voor een nieuwe afspraak bij Mo&Ma?',
+      html: rebookHTML({ name, weeks, bookingLink, unsubscribeLink }),
+    });
+    console.log('Herinnering nieuwe afspraak naar ' + email + ' (' + info.messageId + ')');
+    return { success: true, messageId: info.messageId };
+  } catch (e) {
+    console.error('Fout herinnering nieuwe afspraak: ' + e.message);
+    return { success: false, error: e.message };
+  }
+}
+
+function reviewRequestHTML({ name, reviewUrl, unsubscribeLink }) {
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>'
+    + 'body{font-family:Helvetica,Arial,sans-serif;background:#f4f4f4;margin:0;padding:0}'
+    + '.c{max-width:600px;margin:0 auto;background:#fff}'
+    + '.h{background:linear-gradient(135deg,#6b0f1a,#8b1523);padding:30px;text-align:center}'
+    + '.h h1{color:#d4af37;margin:0;font-size:28px}'
+    + '.h p{color:#fff;margin:5px 0 0;font-size:14px}'
+    + '.b{padding:40px 30px;color:#333;font-size:16px;line-height:1.6}'
+    + '.b h2{color:#1a1a1a;font-size:22px;text-align:center;margin:0 0 20px}'
+    + '.stars{text-align:center;font-size:32px;color:#d4af37;letter-spacing:4px;margin:10px 0 0}'
+    + '.btn{display:block;background:#d4af37;color:#1a1a1a !important;text-decoration:none;padding:16px;border-radius:8px;text-align:center;font-weight:700;margin:20px 0 30px;font-size:16px}'
+    + '.fb{background:#faf9f7;border-radius:8px;padding:18px;font-size:15px;color:#555}'
+    + '.f{background:#f8f8f8;padding:25px 30px;text-align:center;font-size:12px;color:#999}'
+    + '.f a{color:#999}'
+    + '</style></head><body><div class="c">'
+    + '<div class="h"><h1>Mo&amp;Ma</h1><p>Barbershop Volendam</p></div>'
+    + '<div class="b">'
+    + '<h2>Bedankt voor je bezoek!</h2>'
+    + '<p>Hallo ' + esc(name) + ',</p>'
+    + '<p>Fijn dat je bij ons was. We hopen dat je tevreden bent met het resultaat!</p>'
+    + (reviewUrl
+      ? '<p>Zou je ons willen helpen met een korte review op Google? Het kost je maar een minuutje en het helpt ons enorm.</p>'
+        + '<p class="stars">&#9733;&#9733;&#9733;&#9733;&#9733;</p>'
+        + '<a href="' + esc(reviewUrl) + '" class="btn">Laat een review achter op Google</a>'
+      : '')
+    + '<div class="fb"><strong>Tips of feedback?</strong><br>We horen graag wat je ervan vond en wat we nog beter kunnen doen. '
+    + 'Antwoord gewoon op deze e-mail of bel ons op ' + SHOP_PHONE + '.</div>'
+    + '</div>'
+    + '<div class="f"><p><strong>Mo&amp;Ma Barbershop</strong></p><p>' + SHOP_ADDRESS + ' &middot; ' + SHOP_PHONE + '</p>'
+    + '<p>Je ontvangt deze e-mail omdat je een afspraak bij ons had.<br>'
+    + '<a href="' + unsubscribeLink + '">Geen e-mails meer ontvangen? Afmelden</a></p></div>'
+    + '</div></body></html>';
+}
+
+// Na de afspraak: vraag om feedback en een Google-review
+async function sendReviewRequestEmail({ email, name, reviewUrl, unsubscribeLink }) {
+  if (!email) return { success: false };
+  try {
+    const t = createTransporter();
+    const info = await t.sendMail({
+      to: email,
+      subject: 'Bedankt voor je bezoek aan Mo&Ma! Hoe vond je het?',
+      html: reviewRequestHTML({ name, reviewUrl, unsubscribeLink }),
+    });
+    console.log('Reviewverzoek naar ' + email + ' (' + info.messageId + ')');
+    return { success: true, messageId: info.messageId };
+  } catch (e) {
+    console.error('Fout reviewverzoek: ' + e.message);
+    return { success: false, error: e.message };
+  }
+}
+
 async function verifyEmailConfig() {
   if (!SENDGRID_API_KEY) { console.warn('Geen key'); return false; }
   try {
@@ -216,4 +321,4 @@ async function verifyEmailConfig() {
   }
 }
 
-module.exports = { sendConfirmationEmail, sendReminderEmail, verifyEmailConfig };
+module.exports = { sendConfirmationEmail, sendReminderEmail, sendRebookEmail, sendReviewRequestEmail, verifyEmailConfig };

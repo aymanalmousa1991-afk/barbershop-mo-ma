@@ -9,6 +9,10 @@ import { Label } from '@/components/ui/label';
 import { Loader2, Plus, X, Save, Trash2, Calendar, Coffee } from 'lucide-react';
 import { toast } from 'sonner';
 import { BarberManagement } from './BarberManagement';
+import { SERVICE_CATEGORIES, categoryTitle, groupByCategory } from '@/lib/serviceCategories';
+import { BlockedCustomersManager } from './BlockedCustomersManager';
+import { RebookSettings } from './RebookSettings';
+import { ReviewSettings } from './ReviewSettings';
 
 const API_URL = import.meta.env.VITE_API_URL || '/api';
 
@@ -19,31 +23,35 @@ interface Service {
   price: number;
   description: string;
   is_active: number;
+  category?: string;
+  sort_order?: number;
 }
 
 interface BarberAbsence {
   id?: number;
   barber_name: string;
   date: string;
+  end_date?: string | null; // leeg = één dag
   start_time: string | null;
   end_time: string | null;
   reason: string;
   is_full_day: number;
 }
 
-const barberOptions = ['mo', 'ma', 'third'];
-const barberLabels: Record<string, string> = { mo: 'Mo', ma: 'Ma', third: 'Derde kapper' };
 
 export function AdminSettings() {
   const [services, setServices] = useState<Service[]>([]);
   const [absences, setAbsences] = useState<BarberAbsence[]>([]);
+  const [barberList, setBarberList] = useState<{ name: string; display_name: string }[]>([]);
+  const barberLabel = (name: string) => barberList.find(b => b.name === name)?.display_name || name;
   const [loading, setLoading] = useState(true);
   const [editingService, setEditingService] = useState<Service | null>(null);
   const [showServiceDialog, setShowServiceDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [newAbsence, setNewAbsence] = useState<BarberAbsence>({
-    barber_name: 'mo',
+    barber_name: '',
     date: localDateStr(),
+    end_date: localDateStr(),
     start_time: '09:00',
     end_time: '17:00',
     reason: '',
@@ -55,14 +63,22 @@ export function AdminSettings() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [svcRes, absRes] = await Promise.all([
+      const [svcRes, absRes, barRes] = await Promise.all([
         fetch(`${API_URL}/admin/services`, { headers: { Authorization: `Bearer ${token}` } }),
         fetch(`${API_URL}/admin/absences`, { headers: { Authorization: `Bearer ${token}` } }),
+        fetch(`${API_URL}/admin/barbers`, { headers: { Authorization: `Bearer ${token}` } }),
       ]);
       const svc = await svcRes.json();
       const abs = await absRes.json();
+      const bar = await barRes.json();
       if (svc.success) setServices(svc.data);
       if (abs.success) setAbsences(abs.data);
+      if (bar.success) {
+        const active = (bar.data || []).filter((b: any) => b.is_active);
+        setBarberList(active);
+        // Standaard de eerste kapper selecteren
+        setNewAbsence(prev => (prev.barber_name ? prev : { ...prev, barber_name: active[0]?.name || '' }));
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -75,6 +91,9 @@ export function AdminSettings() {
   // === SERVICES ===
 
         const saveService = async (service: Service) => {
+    if (!service.name.trim()) { toast.error('Vul een naam in'); return; }
+    if (!service.category) { toast.error('Kies een categorie'); return; }
+    if (!service.duration || service.duration < 5) { toast.error('Vul een duur van minimaal 5 minuten in'); return; }
     setIsSaving(true);
     try {
       // Check of deze service al bestaat in de opgehaalde lijst
@@ -121,17 +140,28 @@ export function AdminSettings() {
   // === ABSENCES ===
 
   const saveAbsence = async () => {
+    const a = newAbsence;
+    const endDate = a.end_date || a.date;
+    if (!a.barber_name) { toast.error('Kies een kapper'); return; }
+    if (endDate < a.date) { toast.error('De einddatum moet op of na de begindatum liggen'); return; }
+    if (!a.is_full_day && endDate === a.date && (a.end_time || '') <= (a.start_time || '')) {
+      toast.error('De eindtijd moet na de begintijd liggen'); return;
+    }
     setIsSaving(true);
     try {
-      await fetch(`${API_URL}/admin/absences`, {
+      const res = await fetch(`${API_URL}/admin/absences`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(newAbsence),
+        body: JSON.stringify({ ...a, end_date: endDate }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'Opslaan mislukt');
+      toast.success(`Afwezigheid van ${barberLabel(a.barber_name)} opgeslagen`);
       await loadData();
       setNewAbsence({
-        barber_name: 'mo',
+        barber_name: newAbsence.barber_name,
         date: localDateStr(),
+        end_date: localDateStr(),
         start_time: '09:00',
         end_time: '17:00',
         reason: '',
@@ -139,6 +169,7 @@ export function AdminSettings() {
       });
     } catch (err) {
       console.error(err);
+      toast.error(err instanceof Error ? err.message : 'Opslaan mislukt');
     } finally {
       setIsSaving(false);
     }
@@ -179,6 +210,9 @@ export function AdminSettings() {
                                           <TabsTrigger value="barbers" className="data-[state=active]:bg-[#6b0f1a] data-[state=active]:text-white text-xs sm:text-sm whitespace-nowrap px-2 sm:px-3">
               Kappers
             </TabsTrigger>
+            <TabsTrigger value="blocked" className="data-[state=active]:bg-[#6b0f1a] data-[state=active]:text-white text-xs sm:text-sm whitespace-nowrap px-2 sm:px-3">
+              Geblokkeerd
+            </TabsTrigger>
           </TabsList>
 
         {/* HOME CONTENT TAB */}
@@ -194,7 +228,7 @@ export function AdminSettings() {
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" /></svg>
                 Diensten
               </CardTitle>
-              <Button size="sm" onClick={() => { setEditingService({ key: '', name: '', duration: 30, price: 0, description: '', is_active: 1 }); setShowServiceDialog(true); }}
+              <Button size="sm" onClick={() => { setEditingService({ key: '', name: '', duration: 30, price: 0, description: '', is_active: 1, category: '' }); setShowServiceDialog(true); }}
                 className="bg-[#d4af37] text-[#1a1a1a] hover:bg-[#b8941f]">
                 <Plus className="h-4 w-4 mr-1" />Nieuwe dienst
               </Button>
@@ -204,7 +238,7 @@ export function AdminSettings() {
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b text-left text-stone-500">
-                      <th className="pb-3 pr-4">Key</th>
+                      <th className="pb-3 pr-4">Categorie</th>
                       <th className="pb-3 pr-4">Naam</th>
                       <th className="pb-3 pr-4">Duur (min)</th>
                       <th className="pb-3 pr-4">Prijs (&euro;)</th>
@@ -213,9 +247,9 @@ export function AdminSettings() {
                     </tr>
                   </thead>
                   <tbody>
-                    {services.map((s) => (
+                    {groupByCategory(services).flatMap(g => g.services).map((s) => (
                       <tr key={s.key} className="border-b border-stone-100 hover:bg-stone-50">
-                        <td className="py-3 pr-4 font-mono text-xs">{s.key}</td>
+                        <td className="py-3 pr-4 text-stone-500 whitespace-nowrap">{categoryTitle(s.category)}</td>
                         <td className="py-3 pr-4 font-medium">{s.name}</td>
                         <td className="py-3 pr-4">{s.duration}</td>
                         <td className="py-3 pr-4">&euro; {s.price}</td>
@@ -245,7 +279,7 @@ export function AdminSettings() {
         {/* ABSENCES TAB */}
         <TabsContent value="absences">
           <div className="grid md:grid-cols-2 gap-6">
-            {/* Nieuwe afwezigheid */}
+            {/* Nieuwe afwezigheid: van (datum + tijd) tot (datum + tijd), of hele dagen */}
             <Card className="border-0 shadow-lg">
               <CardHeader className="bg-gradient-to-r from-[#6b0f1a] to-[#8b1523]">
                 <CardTitle className="text-white">Nieuwe Afwezigheid</CardTitle>
@@ -253,35 +287,48 @@ export function AdminSettings() {
               <CardContent className="p-6 space-y-4">
                 <div>
                   <Label>Kapper</Label>
-                  <select className="w-full mt-1 p-2 border rounded" value={newAbsence.barber_name}
+                  <select className="w-full mt-1 p-2 border rounded bg-white" value={newAbsence.barber_name}
                     onChange={(e) => setNewAbsence({ ...newAbsence, barber_name: e.target.value })}>
-                    {barberOptions.map(b => <option key={b} value={b}>{barberLabels[b]}</option>)}
+                    {barberList.map(b => <option key={b.name} value={b.name}>{b.display_name}</option>)}
                   </select>
-                </div>
-                <div>
-                  <Label>Datum</Label>
-                  <Input type="date" value={newAbsence.date}
-                    onChange={(e) => setNewAbsence({ ...newAbsence, date: e.target.value })} />
                 </div>
                 <div className="flex items-center gap-2">
                   <input type="checkbox" id="fullDay" checked={newAbsence.is_full_day === 1}
                     onChange={(e) => setNewAbsence({ ...newAbsence, is_full_day: e.target.checked ? 1 : 0 })} />
-                  <Label htmlFor="fullDay">Hele dag afwezig</Label>
+                  <Label htmlFor="fullDay">Hele dag(en) afwezig</Label>
                 </div>
-                {newAbsence.is_full_day !== 1 && (
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <Label>Van</Label>
-                      <Input type="time" value={newAbsence.start_time || '09:00'}
+                <div>
+                  <Label>Van</Label>
+                  <div className="flex gap-2 mt-1">
+                    <Input type="date" value={newAbsence.date} className="flex-1"
+                      onChange={(e) => {
+                        const date = e.target.value;
+                        // Einddatum schuift mee als die anders vóór de begindatum zou liggen
+                        const end = !newAbsence.end_date || newAbsence.end_date < date ? date : newAbsence.end_date;
+                        setNewAbsence({ ...newAbsence, date, end_date: end });
+                      }} />
+                    {newAbsence.is_full_day !== 1 && (
+                      <Input type="time" step={300} value={newAbsence.start_time || '09:00'} className="w-28"
                         onChange={(e) => setNewAbsence({ ...newAbsence, start_time: e.target.value })} />
-                    </div>
-                    <div>
-                      <Label>Tot</Label>
-                      <Input type="time" value={newAbsence.end_time || '17:00'}
-                        onChange={(e) => setNewAbsence({ ...newAbsence, end_time: e.target.value })} />
-                    </div>
+                    )}
                   </div>
-                )}
+                </div>
+                <div>
+                  <Label>Tot en met</Label>
+                  <div className="flex gap-2 mt-1">
+                    <Input type="date" value={newAbsence.end_date || newAbsence.date} min={newAbsence.date} className="flex-1"
+                      onChange={(e) => setNewAbsence({ ...newAbsence, end_date: e.target.value })} />
+                    {newAbsence.is_full_day !== 1 && (
+                      <Input type="time" step={300} value={newAbsence.end_time || '17:00'} className="w-28"
+                        onChange={(e) => setNewAbsence({ ...newAbsence, end_time: e.target.value })} />
+                    )}
+                  </div>
+                  <p className="text-xs text-stone-400 mt-1">
+                    {newAbsence.is_full_day === 1
+                      ? 'Bijv. vakantie: hele dagen van de begin- t/m de einddatum.'
+                      : 'Bijv. maandag 14:00 tot woensdag 12:00: de dagen ertussen zijn helemaal geblokkeerd.'}
+                  </p>
+                </div>
                 <div>
                   <Label>Reden (optioneel)</Label>
                   <Input value={newAbsence.reason}
@@ -293,37 +340,50 @@ export function AdminSettings() {
               </CardContent>
             </Card>
 
-            {/* Overzicht afwezigheden */}
+            {/* Overzicht: lopende en komende afwezigheden */}
             <Card className="border-0 shadow-lg">
               <CardHeader className="bg-gradient-to-r from-[#6b0f1a] to-[#8b1523]">
                 <CardTitle className="text-white">Geplande Afwezigheid</CardTitle>
               </CardHeader>
               <CardContent className="p-6">
-                {absences.length === 0 && (
-                  <div className="text-center py-8 text-stone-500">
-                    <Calendar className="h-8 w-8 mx-auto mb-2 opacity-50" />
-                    Geen afwezigheden gepland
-                  </div>
-                )}
-                <div className="space-y-3 max-h-96 overflow-y-auto">
-                  {absences.sort((a, b) => a.date.localeCompare(b.date)).map((abs) => (
-                    <div key={abs.id} className="flex items-center justify-between bg-stone-50 rounded-lg p-3">
-                      <div>
-                        <p className="font-medium text-sm">
-                          {barberLabels[abs.barber_name] || abs.barber_name}
-                          <span className="text-stone-400 ml-2">{abs.date}</span>
-                        </p>
-                        <p className="text-xs text-stone-500">
-                          {abs.is_full_day ? 'Hele dag' : `${abs.start_time} - ${abs.end_time}`}
-                          {abs.reason && <span className="italic ml-1">({abs.reason})</span>}
-                        </p>
+                {(() => {
+                  const today = localDateStr();
+                  const upcoming = absences
+                    .filter(a => (a.end_date || a.date) >= today)
+                    .sort((a, b) => a.date.localeCompare(b.date) || (a.start_time || '').localeCompare(b.start_time || ''));
+                  const fmtDay = (d: string) => new Date(d + 'T12:00:00').toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' });
+                  if (upcoming.length === 0) {
+                    return (
+                      <div className="text-center py-8 text-stone-500">
+                        <Calendar className="h-8 w-8 mx-auto mb-2 opacity-50" />
+                        Geen afwezigheden gepland
                       </div>
-                      <Button variant="ghost" size="sm" onClick={() => deleteAbsence(abs.id!)} className="text-red-500 hover:text-red-700">
-                        <X className="h-4 w-4" />
-                      </Button>
+                    );
+                  }
+                  return (
+                    <div className="space-y-3 max-h-96 overflow-y-auto">
+                      {upcoming.map((abs) => {
+                        const end = abs.end_date || abs.date;
+                        const multiDay = end !== abs.date;
+                        const when = abs.is_full_day
+                          ? (multiDay ? `${fmtDay(abs.date)} t/m ${fmtDay(end)} · hele dagen` : `${fmtDay(abs.date)} · hele dag`)
+                          : (multiDay ? `${fmtDay(abs.date)} ${abs.start_time} t/m ${fmtDay(end)} ${abs.end_time}` : `${fmtDay(abs.date)} · ${abs.start_time} – ${abs.end_time}`);
+                        return (
+                          <div key={abs.id} className="flex items-center justify-between gap-2 bg-stone-50 rounded-lg p-3">
+                            <div className="min-w-0">
+                              <p className="font-medium text-sm">{barberLabel(abs.barber_name)}</p>
+                              <p className="text-xs text-stone-600">{when}</p>
+                              {abs.reason && <p className="text-xs text-stone-500 italic">{abs.reason}</p>}
+                            </div>
+                            <Button variant="ghost" size="sm" onClick={() => deleteAbsence(abs.id!)} className="text-red-500 hover:text-red-700" title="Verwijderen">
+                              <X className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>
@@ -338,6 +398,11 @@ export function AdminSettings() {
         <TabsContent value="barbers">
           <BarberManagement />
         </TabsContent>
+
+        {/* GEBLOKKEERDE KLANTEN (no-shows) */}
+        <TabsContent value="blocked">
+          <BlockedCustomersManager />
+        </TabsContent>
       </Tabs>
 
       {/* Service Dialog */}
@@ -349,13 +414,20 @@ export function AdminSettings() {
           {editingService && (
             <div className="space-y-4 py-4">
               <div>
-                                <Label>Key (unieke code)</Label>
-                <Input value={editingService.key || ''} disabled={services.some(s => s.key === editingService.key) && editingService.key !== ''}
-                  onChange={(e) => setEditingService({ ...editingService, key: e.target.value })} placeholder="bijv. knippen-stylen" />
-              </div>
-              <div>
                 <Label>Naam</Label>
                 <Input value={editingService.name} onChange={(e) => setEditingService({ ...editingService, name: e.target.value })} placeholder="Knippen + Stylen" />
+              </div>
+              <div>
+                <Label>Categorie</Label>
+                <select
+                  className="w-full mt-1 p-2 border rounded bg-white"
+                  value={editingService.category || ''}
+                  onChange={(e) => setEditingService({ ...editingService, category: e.target.value })}
+                >
+                  <option value="" disabled>Kies een categorie…</option>
+                  {SERVICE_CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.title}</option>)}
+                </select>
+                <p className="text-xs text-stone-400 mt-1">Bepaalt onder welk kopje de dienst op de tarievenpagina en bij online boeken staat.</p>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -666,6 +738,14 @@ function BookingSettings() {
 
       <div>
         <BarberBreaksManager />
+      </div>
+
+      <div>
+        <RebookSettings />
+      </div>
+
+      <div>
+        <ReviewSettings />
       </div>
     </div>
   );
