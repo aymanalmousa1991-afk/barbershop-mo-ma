@@ -137,10 +137,21 @@
   left: 100%;
 }
 
-/* Focus styles */
+/* Focus styles: tweekleurig (bordeaux + goud), goed zichtbaar op zowel lichte als donkere achtergronden */
 *:focus-visible {
-  outline: 2px solid #d4af37;
+  outline: 2px solid #6b0f1a;
   outline-offset: 2px;
+  box-shadow: 0 0 0 4px #d4af37;
+}
+
+/* Respecteer "minder beweging" van het apparaat */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Calendar custom styles */

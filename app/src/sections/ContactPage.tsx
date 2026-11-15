@@ -42,7 +42,7 @@ export function ContactPage({ onNavigate }: ContactPageProps) {
         {/* Header */}
         <div className="text-center max-w-2xl mx-auto mb-12">
           <span className="text-[#d4af37] text-sm font-semibold tracking-widest uppercase">Contact</span>
-          <h1 className="text-4xl sm:text-5xl font-bold text-[#1a1a1a] mt-4 mb-4 logo-font">
+          <h1 className="text-4xl sm:text-5xl font-bold text-[#1a1a1a] mt-4 mb-4 logo-font [text-wrap:balance]">
             Kom langs of neem contact op
           </h1>
           <p className="text-lg text-stone-600">
@@ -115,27 +115,30 @@ export function ContactPage({ onNavigate }: ContactPageProps) {
                     <div className="flex gap-3 mt-2">
                       <a
                         href="https://www.instagram.com/barbershopmo_ma/"
+                        aria-label="Instagram (opent in nieuw venster)"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-9 h-9 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
+                        className="w-11 h-11 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
                       >
-                        <Instagram className="h-4 w-4 text-white" />
+                        <Instagram className="h-5 w-5 text-white" aria-hidden="true" />
                       </a>
                       <a
                         href="https://www.facebook.com/people/Barbershop-Mo-Ma/100023827575021/?mibextid=wwXIfr&rdid=tOPPgZTp2hP5Yo7q&share_url=https%3A%2F%2Fwww.facebook.com%2Fshare%2F14iDtCwZp1P%2F%3Fmibextid%3DwwXIfr"
+                        aria-label="Facebook (opent in nieuw venster)"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-9 h-9 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
+                        className="w-11 h-11 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
                       >
-                        <Facebook className="h-4 w-4 text-white" />
+                        <Facebook className="h-5 w-5 text-white" aria-hidden="true" />
                       </a>
                       <a
                         href="https://wa.me/31685171198"
+                        aria-label="WhatsApp (opent in nieuw venster)"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="w-9 h-9 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
+                        className="w-11 h-11 bg-[#6b0f1a] rounded-full flex items-center justify-center hover:bg-[#8b1523] transition-colors"
                       >
-                        <MessageCircle className="h-4 w-4 text-white" />
+                        <MessageCircle className="h-5 w-5 text-white" aria-hidden="true" />
                       </a>
                     </div>
                   </div>
@@ -165,7 +168,7 @@ export function ContactPage({ onNavigate }: ContactPageProps) {
                   </div>
                   <div className="flex justify-between py-1.5 text-sm">
                     <span className="text-stone-600">Zondag</span>
-                    <span className="text-stone-400">Gesloten</span>
+                    <span className="font-medium text-stone-700">Gesloten</span>
                   </div>
                 </div>
                 <p className="text-xs text-stone-500 mt-4 pt-4 border-t border-stone-100">
@@ -197,11 +200,11 @@ export function ContactPage({ onNavigate }: ContactPageProps) {
 
           {/* Kaart */}
           <div className="space-y-4">
-            <Card className="border-0 shadow-lg overflow-hidden h-full min-h-[320px]">
+            <Card className="border-0 shadow-lg overflow-hidden bg-stone-100">
               <iframe
                 title="Locatie Barbershop Mo&Ma"
                 src={mapsEmbed}
-                className="w-full h-full min-h-[320px] border-0"
+                className="w-full h-[360px] lg:h-[480px] border-0 block"
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
                 allowFullScreen

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Menu, X, Phone, Clock, MapPin } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
+import { useHomeContent } from '@/hooks/useHomeContent';
 
 interface NavbarProps {
   onNavigate: (page: string) => void;
@@ -10,7 +11,18 @@ interface NavbarProps {
 
 export function Navbar({ onNavigate, currentPage }: NavbarProps) {
   const { isAuthenticated } = useAuth();
+  const { content } = useHomeContent();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+  // Openingstijden van vandaag (uit de beheerbare teksten, zelfde bron als de rest van de site)
+  const todayHours = (() => {
+    const day = new Date().getDay(); // 0 = zondag
+    const hours = day === 0 ? (content.opening_zo || 'Gesloten')
+      : day === 1 ? (content.opening_ma || '10:00 - 18:00')
+      : day === 6 ? (content.opening_za || '08:00 - 17:00')
+      : (content.opening_di_vr || '09:00 - 18:00');
+    return /gesloten/i.test(hours) ? 'Vandaag gesloten' : `Vandaag open: ${hours}`;
+  })();
   const [isScrolled, setIsScrolled] = useState(false);
 
   useEffect(() => {
@@ -35,20 +47,25 @@ export function Navbar({ onNavigate, currentPage }: NavbarProps) {
     <>
       {/* Top Bar */}
       <div className="bg-[#6b0f1a] text-white py-2 text-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center">
-          <div className="flex items-center gap-6">
-            <span className="flex items-center gap-2">
-              <MapPin className="h-4 w-4 text-[#d4af37]" />
-              W. J. Tuijnstraat 14A, Volendam
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex justify-between items-center gap-3">
+          <div className="flex items-center gap-6 min-w-0">
+            <span className="flex items-center gap-2 min-w-0">
+              <MapPin className="h-4 w-4 text-[#d4af37] flex-shrink-0" aria-hidden="true" />
+              <span className="truncate">W. J. Tuijnstraat 14A, Volendam</span>
             </span>
-            <span className="hidden sm:flex items-center gap-2">
-              <Phone className="h-4 w-4 text-[#d4af37]" />
+            <a href="tel:0685171198" className="hidden sm:flex items-center gap-2 hover:text-[#d4af37] transition-colors">
+              <Phone className="h-4 w-4 text-[#d4af37]" aria-hidden="true" />
               06-85171198
-            </span>
+            </a>
           </div>
-          <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-[#d4af37]" />
-            <span className="hidden sm:inline">Ma-Za: 08:00-18:00</span>
+          {/* Mobiel: telefoon direct aantikbaar; desktop: openingstijden van vandaag */}
+          <a href="tel:0685171198" className="sm:hidden flex items-center gap-1.5 font-medium flex-shrink-0" aria-label="Bel 06-85171198">
+            <Phone className="h-4 w-4 text-[#d4af37]" aria-hidden="true" />
+            Bel ons
+          </a>
+          <div className="hidden sm:flex items-center gap-2 flex-shrink-0">
+            <Clock className="h-4 w-4 text-[#d4af37]" aria-hidden="true" />
+            <span>{todayHours}</span>
           </div>
         </div>
       </div>
@@ -104,8 +121,10 @@ export function Navbar({ onNavigate, currentPage }: NavbarProps) {
             <Button
               variant="ghost"
               size="icon"
-              className="md:hidden"
+              className="md:hidden h-11 w-11"
               onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label={isMenuOpen ? 'Menu sluiten' : 'Menu openen'}
+              aria-expanded={isMenuOpen}
             >
               {isMenuOpen ? (
                 <X className="h-6 w-6 text-[#6b0f1a]" />

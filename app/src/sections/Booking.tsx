@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -119,15 +119,6 @@ export function Booking({ onNavigate }: BookingProps) {
   const [anyBarberSlotMap, setAnyBarberSlotMap] = useState<Record<string, BarberType>>({});
     // De concreet toegewezen kapper bij "geen voorkeur"
   const [assignedBarber, setAssignedBarber] = useState<BarberType | null>(null);
-  // Horizontaal scrollen van behandelingscategorieën
-  const categoriesScrollRef = useRef<HTMLDivElement>(null);
-  const scrollCategories = (dir: 'left' | 'right') => {
-    const el = categoriesScrollRef.current;
-    if (!el) return;
-    const amount = el.clientWidth * 0.8;
-    el.scrollBy({ left: dir === 'left' ? -amount : amount, behavior: 'smooth' });
-  };
-
     // Fetch barbers and services on mount
   useEffect(() => {
     fetchBarbers();
@@ -500,63 +491,42 @@ export function Booking({ onNavigate }: BookingProps) {
                         <p className="text-stone-600">Kies de behandeling die het best bij jou past.</p>
                       </div>
 
-                                            {/* Categorieën horizontaal scrollbaar met pijltjes */}
-                      <div className="relative">
-                        {/* Pijltjes (alleen op grotere schermen) */}
-                        <button
-                          type="button"
-                          aria-label="Scroll naar links"
-                          onClick={() => scrollCategories('left')}
-                          className="hidden md:flex absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1 z-10 h-10 w-10 items-center justify-center rounded-full bg-white shadow-lg border border-stone-200 text-[#6b0f1a] hover:bg-[#faf9f7]"
-                        >
-                          <ChevronLeft className="h-5 w-5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Scroll naar rechts"
-                          onClick={() => scrollCategories('right')}
-                          className="hidden md:flex absolute right-0 top-1/2 -translate-y-1/2 translate-x-1 z-10 h-10 w-10 items-center justify-center rounded-full bg-white shadow-lg border border-stone-200 text-[#6b0f1a] hover:bg-[#faf9f7]"
-                        >
-                          <ChevronRight className="h-5 w-5" />
-                        </button>
-
-                        <div
-                          ref={categoriesScrollRef}
-                          className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-                        >
-                          {groupByCategory(services).map(({ category: cat, services: catServices }) => {
-                                                        return (
-                              <div
-                                key={cat.key}
-                                className="snap-start shrink-0 w-[85%] sm:w-[360px] rounded-xl border border-stone-200 bg-[#faf9f7] p-4"
-                              >
-                                <h4 className="font-bold text-[#6b0f1a] mb-3 text-sm uppercase tracking-wide">
-                                  {cat.title}
-                                </h4>
-                                <div className="space-y-2">
-                                  {catServices.map((service) => (
-                                    <button
-                                      key={service.key}
-                                      type="button"
-                                      onClick={() => setFormData(prev => ({ ...prev, service: service.key }))}
-                                      className={`w-full p-3 rounded-lg border-2 transition-all text-left ${
-                                        formData.service === service.key
-                                          ? 'border-[#6b0f1a] bg-[#6b0f1a]/5'
-                                          : 'border-stone-200 bg-white hover:border-[#6b0f1a]'
-                                      }`}
-                                    >
-                                      <div className="font-semibold text-[#1a1a1a] text-sm">{service.name}</div>
-                                      <div className="flex justify-between items-center mt-1">
-                                        <span className="text-xs text-stone-500">{service.duration} min</span>
-                                        <span className="font-bold text-[#6b0f1a] text-sm">€ {service.price.toFixed(2).replace('.', ',')}</span>
-                                      </div>
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                      {/* Categorieën onder elkaar (geen opzij swipen: zo ziet de klant alle behandelingen) */}
+                      <div className="space-y-6">
+                        {groupByCategory(services).map(({ category: cat, services: catServices }) => (
+                          <section key={cat.key} aria-labelledby={'cat-' + cat.key}>
+                            <h4 id={'cat-' + cat.key} className="font-bold text-[#6b0f1a] mb-3 text-sm uppercase tracking-wide">
+                              {cat.title}
+                            </h4>
+                            <div className="grid sm:grid-cols-2 gap-3">
+                              {catServices.map((service) => {
+                                const selected = formData.service === service.key;
+                                return (
+                                  <button
+                                    key={service.key}
+                                    type="button"
+                                    aria-pressed={selected}
+                                    onClick={() => setFormData(prev => ({ ...prev, service: service.key }))}
+                                    className={`w-full min-h-[64px] p-3 rounded-lg border-2 transition-colors text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6b0f1a] focus-visible:ring-offset-2 ${
+                                      selected
+                                        ? 'border-[#6b0f1a] bg-[#6b0f1a]/5'
+                                        : 'border-stone-200 bg-white hover:border-[#6b0f1a]'
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-3">
+                                      <span className="font-semibold text-[#1a1a1a] text-sm">{service.name}</span>
+                                      {selected && <CheckCircle className="h-5 w-5 text-[#6b0f1a] flex-shrink-0" aria-hidden="true" />}
+                                    </div>
+                                    <div className="flex justify-between items-center mt-1">
+                                      <span className="text-xs text-stone-500">{service.duration} min</span>
+                                      <span className="font-bold text-[#6b0f1a] text-sm tabular-nums">€ {service.price.toFixed(2).replace('.', ',')}</span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        ))}
                       </div>
                     </div>
                   )}

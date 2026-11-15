@@ -54,8 +54,8 @@ export function CookieConsent({ onNavigate }: CookieConsentProps) {
   if (!showBanner) return null;
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-[9999] p-4" role="dialog" aria-label="Cookie instellingen" aria-modal="false">
-      <div className="max-w-4xl mx-auto bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden">
+    <div className="fixed bottom-0 left-0 right-0 z-[9999] p-2 sm:p-4" role="dialog" aria-label="Cookie instellingen" aria-modal="false">
+      <div className="max-w-3xl mx-auto bg-white rounded-2xl shadow-2xl border border-stone-200 overflow-hidden">
         <div className="p-4 sm:p-6">
           <div className="flex items-start gap-4">
             <div className="hidden sm:flex w-12 h-12 bg-[#6b0f1a]/10 rounded-full items-center justify-center flex-shrink-0">
@@ -66,10 +66,10 @@ export function CookieConsent({ onNavigate }: CookieConsentProps) {
                 <h3 className="font-bold text-lg text-[#1a1a1a]">Cookie-instellingen</h3>
                 <button
                   onClick={() => setShowBanner(false)}
-                  className="text-stone-400 hover:text-stone-600 p-1 -m-1"
+                  className="text-stone-500 hover:text-stone-700 h-11 w-11 -m-3 flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6b0f1a]"
                   aria-label="Sluiten"
                 >
-                  <X className="h-5 w-5" />
+                  <X className="h-5 w-5" aria-hidden="true" />
                 </button>
               </div>
               <p className="text-sm text-stone-600 mt-2">

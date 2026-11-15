@@ -99,20 +99,20 @@ export function Hero({ onNavigate }: HeroProps) {
               <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/10">
                 <Scissors className="h-6 w-6 text-[#d4af37] mb-2" />
                 <div className="text-2xl font-bold">10+</div>
-                <div className="text-sm text-stone-400">Jaar ervaring</div>
+                <div className="text-sm text-stone-300">Jaar ervaring</div>
               </div>
               {/* Tevreden klanten card verwijderd */}
               <div className="bg-white/10 backdrop-blur-sm rounded-lg p-4 border border-white/10">
                 <Award className="h-6 w-6 text-[#d4af37] mb-2" />
                 <div className="text-2xl font-bold">4.9</div>
-                <div className="text-sm text-stone-400">Beoordeling</div>
+                <div className="text-sm text-stone-300">Beoordeling</div>
               </div>
             </div>
           </div>
           
-          {/* Right side - Opening hours card */}
-                    <div className="hidden lg:block">
-            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-8 border border-white/20 max-w-md ml-auto">
+          {/* Openingstijden: op desktop rechts, op mobiel onder de knoppen */}
+          <div>
+            <div className="bg-white/10 backdrop-blur-md rounded-2xl p-6 sm:p-8 border border-white/20 lg:max-w-md lg:ml-auto">
               <h3 className="text-2xl font-bold text-white mb-6 logo-font">
                 {content.opening_hours_title || 'Openingstijden'}
               </h3>
@@ -131,14 +131,14 @@ export function Hero({ onNavigate }: HeroProps) {
                 </div>
                 <div className="flex justify-between items-center py-2">
                   <span className="text-stone-300">Zondag</span>
-                  <span className="text-stone-500">{content.opening_zo || 'Gesloten'}</span>
+                  <span className="text-stone-300 font-medium">{content.opening_zo || 'Gesloten'}</span>
                 </div>
               </div>
                             <div className="mt-6 pt-6 border-t border-white/10">
-                <p className="text-sm text-stone-400">
+                <p className="text-sm text-stone-300">
                   {content.opening_afspraak || 'Ma, Di, Vr, Za: uitsluitend op afspraak'}
                 </p>
-                <p className="text-sm text-stone-400 mt-1">
+                <p className="text-sm text-stone-300 mt-1">
                   {content.opening_inloop || 'Wo, Do: Inloop'}
                 </p>
               </div>

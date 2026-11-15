@@ -70,26 +70,27 @@ export function Services({ onNavigate }: ServicesProps) {
           <h2 className="text-4xl sm:text-5xl font-bold text-[#1a1a1a] mt-4 mb-6 logo-font">Tarieven</h2>
           <p className="text-lg text-stone-600">{content.quality_text || "Bij Mo&Ma staan kwaliteit en service voorop."}</p>
         </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
+        <div className="grid md:grid-cols-2 gap-6 lg:gap-8">
           {/* Categorieën en diensten komen uit de database (beheer via Admin > Instellingen > Diensten) */}
           {groupByCategory(services).map(({ category, services: list }) => {
             const Icon = category.icon;
             return (
               <Card key={category.key} className="card-hover border-0 shadow-lg overflow-hidden">
-                <div className={category.headerClass + ' p-6'}>
+                <div className={category.headerClass + ' px-6 py-5 min-h-[88px] flex items-center'}>
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 bg-[#d4af37] rounded-full flex items-center justify-center"><Icon className={'h-6 w-6 ' + category.iconClass} /></div>
+                    <div className="w-12 h-12 bg-[#d4af37] rounded-full flex items-center justify-center flex-shrink-0"><Icon className={'h-6 w-6 ' + category.iconClass} aria-hidden="true" /></div>
                     <h3 className="text-2xl font-bold text-white logo-font">{category.title}</h3>
                   </div>
                 </div>
                 <CardContent className="p-6">
                   <div className="space-y-4">
                     {list.map((service) => (
-                      <div key={service.key} className="flex justify-between items-center gap-3 py-3 border-b border-stone-100 last:border-0">
-                        <div>
-                          <p className="font-medium text-[#1a1a1a]">{service.name}</p>
+                      <div key={service.key} className="flex justify-between items-baseline gap-4 py-3 border-b border-stone-100 last:border-0">
+                        <div className="min-w-0">
+                          <p className="font-medium text-[#1a1a1a] [text-wrap:pretty]">{service.name}</p>
+                          <p className="text-sm text-stone-500">{service.duration} min</p>
                         </div>
-                        <span className="text-lg font-bold text-[#6b0f1a] whitespace-nowrap">{formatPrice(service.price)}</span>
+                        <span className="text-lg font-bold text-[#6b0f1a] whitespace-nowrap flex-shrink-0 tabular-nums">{formatPrice(service.price)}</span>
                       </div>
                     ))}
                   </div>
