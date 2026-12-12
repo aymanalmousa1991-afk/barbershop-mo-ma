@@ -189,7 +189,7 @@ function rejectDuringMaintenance(req, res, next) {
     if (row && row.content === '1') {
       return res.status(503).json({
         success: false,
-        error: 'Online een afspraak maken is tijdelijk niet mogelijk. Bel ons op 06-85171198.',
+        error: 'Een afspraak maken kan via www.barbershopmo-ma.nl of bel ons op 06-85171198.',
       });
     }
     next();
