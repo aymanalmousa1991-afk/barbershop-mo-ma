@@ -12,7 +12,9 @@ import { PhotoGallery } from '@/sections/PhotoGallery';
 import { CancelAppointment } from '@/sections/CancelAppointment';
 import { PrivacyPage } from '@/sections/PrivacyPage';
 import { ContactPage } from '@/sections/ContactPage';
+import { MaintenancePage } from '@/sections/MaintenancePage';
 import { CookieConsent } from '@/components/CookieConsent';
+import { useHomeContent } from '@/hooks/useHomeContent';
 import { Toaster } from '@/components/ui/sonner';
 
 function AppContent() {
@@ -27,6 +29,7 @@ function AppContent() {
     return page || 'home';
   });
     const { isAuthenticated } = useAuth();
+  const { content, loading } = useHomeContent();
 
   const handleNavigate = (page: string) => {
     setCurrentPage(page);
@@ -62,6 +65,15 @@ function AppContent() {
         return <Hero onNavigate={handleNavigate} />;
     }
   };
+
+  // Website tijdelijk gesloten: klanten zien alleen de onderhoudspagina. De admin en de annuleerlink uit
+  // bevestigingsmails blijven bereikbaar; een ingelogde admin ziet de hele site.
+  const alwaysOpen = isAuthenticated || ['admin', 'admin-dashboard', 'cancel'].includes(currentPage);
+  if (!alwaysOpen) {
+    // Wacht op de instelling, zodat klanten de site niet even te zien krijgen
+    if (loading) return <div className="min-h-screen bg-[#faf9f7]" aria-busy="true" />;
+    if (content.maintenance_mode === '1') return <MaintenancePage />;
+  }
 
   const showFooter = !['admin', 'admin-dashboard', 'photos'].includes(currentPage);
   return (

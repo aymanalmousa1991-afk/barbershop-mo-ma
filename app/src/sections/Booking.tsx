@@ -314,10 +314,12 @@ export function Booking({ onNavigate }: BookingProps) {
       return;
     }
 
+    const adminToken = localStorage.getItem('token');
     try {
       const response = await fetch(`${API_URL}/appointments`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // Ingelogde admin kan blijven testen als de website tijdelijk gesloten is
+        headers: { 'Content-Type': 'application/json', ...(adminToken ? { Authorization: `Bearer ${adminToken}` } : {}) },
         body: JSON.stringify({
           ...formData,
           barber_name: finalBarberName,

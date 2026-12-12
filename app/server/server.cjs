@@ -178,6 +178,24 @@ app.use(cors(corsOptions));
 
 // Ingelogde admin (geldige token) telt niet mee voor de limiet: het dashboard ververst automatisch
 // en de zaak deelt vaak één IP-adres (wifi) met klanten die boeken.
+// Website tijdelijk gesloten (maintenance_mode): klanten kunnen niet boeken, een ingelogde admin wel
+function rejectDuringMaintenance(req, res, next) {
+  if (isAuthenticatedAdmin(req)) return next();
+  db.get("SELECT content FROM home_content WHERE section = 'maintenance_mode'", (err, row) => {
+    if (err) {
+      console.error('Database error (onderhoud):', err);
+      return res.status(500).json({ success: false, error: 'Interne server fout' });
+    }
+    if (row && row.content === '1') {
+      return res.status(503).json({
+        success: false,
+        error: 'Online een afspraak maken is tijdelijk niet mogelijk. Bel ons op 06-85171198.',
+      });
+    }
+    next();
+  });
+}
+
 function isAuthenticatedAdmin(req) {
   const token = (req.headers.authorization || '').split(' ')[1];
   if (!token) return false;
@@ -465,7 +483,7 @@ app.get('/api/appointments/available-slots', (req, res) => {
  * POST /api/appointments
  * Create new appointment (public) - met validatie op toekomst & afwezigheid
  */
-app.post('/api/appointments', rejectBlockedCustomer(db), (req, res) => {
+app.post('/api/appointments', rejectDuringMaintenance, rejectBlockedCustomer(db), (req, res) => {
   try {
     const { name, email, phone, service, barber_name, date, time, notes } = req.body;
 
@@ -1343,7 +1361,7 @@ app.get('/api/contact-image', (req, res) => {
  * POST /api/waitlist
  * Publieke route - inschrijven op wachtlijst
  */
-app.post('/api/waitlist', rejectBlockedCustomer(db), (req, res) => {
+app.post('/api/waitlist', rejectDuringMaintenance, rejectBlockedCustomer(db), (req, res) => {
   try {
     const { name, email, phone, preferred_barber, preferred_service, preferred_date, notes } = req.body;
 

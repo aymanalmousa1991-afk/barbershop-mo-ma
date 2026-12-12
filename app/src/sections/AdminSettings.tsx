@@ -659,6 +659,7 @@ function BookingSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [weeksAhead, setWeeksAhead] = useState('8');
+  const [siteClosed, setSiteClosed] = useState(false);
   const token = localStorage.getItem('token');
 
   const loadSettings = async () => {
@@ -668,6 +669,7 @@ function BookingSettings() {
       if (data.success) {
         const c = data.data || {};
         setWeeksAhead(c.booking_weeks_ahead || '8');
+        setSiteClosed(c.maintenance_mode === '1');
       }
     } catch (err) {
       console.error(err);
@@ -679,11 +681,31 @@ function BookingSettings() {
   useEffect(() => { loadSettings(); }, []);
 
   const saveSetting = async (section: string, content: string) => {
-    await fetch(`${API_URL}/admin/home-content`, {
+    const res = await fetch(`${API_URL}/admin/home-content`, {
       method: 'PUT',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ section, content }),
     });
+    if (!res.ok) throw new Error('Opslaan mislukt');
+  };
+
+  // Website tijdelijk sluiten of weer openen voor klanten
+  const toggleSite = async () => {
+    const close = !siteClosed;
+    if (!confirm(close
+      ? 'Website sluiten? Klanten zien dan een onderhoudspagina en kunnen niet online boeken.'
+      : 'Website weer openen? Klanten kunnen dan direct online boeken.')) return;
+    setSaving(true);
+    try {
+      await saveSetting('maintenance_mode', close ? '1' : '0');
+      setSiteClosed(close);
+      toast.success(close ? 'Website is gesloten voor klanten' : 'Website is weer open');
+    } catch (err) {
+      console.error(err);
+      toast.error('Opslaan mislukt');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSave = async () => {
@@ -706,6 +728,25 @@ function BookingSettings() {
 
   return (
     <div className="space-y-6">
+      {/* Website open/gesloten */}
+      <Card className={'border-2 shadow-lg ' + (siteClosed ? 'border-red-300 bg-red-50' : 'border-green-300 bg-green-50')}>
+        <CardContent className="p-6 flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0 max-w-xl">
+            <p className={'font-bold ' + (siteClosed ? 'text-red-800' : 'text-green-800')}>
+              {siteClosed ? 'Website is GESLOTEN voor klanten' : 'Website is OPEN voor klanten'}
+            </p>
+            <p className="text-sm text-stone-700 mt-1">
+              {siteClosed
+                ? 'Klanten zien een onderhoudspagina en kunnen niet online boeken. Zolang je bent ingelogd, zie jij de site gewoon.'
+                : 'Klanten kunnen de website bekijken en online boeken.'}
+            </p>
+          </div>
+          <Button onClick={toggleSite} disabled={saving} variant={siteClosed ? 'default' : 'destructive'} className={siteClosed ? 'bg-green-700 hover:bg-green-800' : ''}>
+            {siteClosed ? 'Website openen' : 'Website tijdelijk sluiten'}
+          </Button>
+        </CardContent>
+      </Card>
+
       {/* Weken vooruit */}
       <Card className="border-0 shadow-lg">
         <CardHeader className="bg-gradient-to-r from-[#6b0f1a] to-[#8b1523]">

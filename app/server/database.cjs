@@ -261,6 +261,7 @@ db.serialize(() => {
         ["opening_afspraak", "Ma, Di, Vr, Za: uitsluitend op afspraak"],
     ["opening_inloop", "Wo, Do: Inloop"],
     ["booking_weeks_ahead", "8"],
+    ["maintenance_mode", "0"],
     ["noshow_block_threshold", "2"],
     ["rebook_enabled", "0"],
     ["rebook_weeks", "4"],
